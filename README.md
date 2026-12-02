@@ -31,7 +31,9 @@ Rust Vectiq works here too.
 
 `!help` lists every command of the modules that are on; `!help <command>` shows its usage.
 
-- **Core**: `about`, `ping`, `modules`, owners: `module on|off|info|reload|scan <name>`, `vectiq reload|stats`
+- **Core**: `about`, `ping`, `modules`, owners: `module on|off|info|reload|scan <name>`, `vectiq reload|stats`,
+  and the marketplace: `module market [word]`, `module get <id>`, `module remove <id>` (JSON modules from
+  `marketplace.repo`, checked against its checksums)
 - **Moderation**: `warn`, `warnings`, `delwarn`, `clearwarns`, `timeout`, `untimeout`, `kick`, `ban`, `softban`,
   `tempban`, `unban`, `bans`, `unbanall`, `case`, `history`, `modlog`, `purge`, `lock`, `unlock`, `slowmode`
 - **Economy**: `balance`, `daily`, `work`, `pay`, `deposit`, `withdraw`, `richest`, `transactions`, `addmoney`,

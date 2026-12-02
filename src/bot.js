@@ -8,6 +8,8 @@ import { BUILTINS, GROUPS } from "./registry.js";
 import { Stores } from "./stores/index.js";
 import { CheckFailure, CommandError, Context, checkCommand, parseArgs, signature } from "./commands.js";
 import { embed, nameOf } from "./utils/embeds.js";
+import { Library } from "./jsonmods/market.js";
+import { build as buildJson } from "./jsonmods/runtime.js";
 
 const log = (...a) => console.log(new Date().toISOString(), "vectiq", ...a);
 
@@ -24,6 +26,8 @@ export class Vectiq extends EventEmitter {
     this.loaded = new Map(); // name -> { def, commands: Map }
     this.problems = {}; // name -> why it is on but not running
     this.pluginProblems = {}; // folder -> why it couldn't load
+    this.library = new Library(config.dataDir);
+    for (const m of this.library.all()) this.registerJson(m);
     this.client.on("messageCreate", (m) => this.onMessage(m).catch((e) => log("message handler failed:", e)));
     for (const ev of ["guildMemberAdd", "guildMemberRemove", "messageReactionAdd", "messageReactionRemove", "interactionCreate"]) {
       this.client.on(ev, (...a) => this.dispatchEvent(ev, ...a));
@@ -67,6 +71,15 @@ export class Vectiq extends EventEmitter {
     return !!m && (m.always || this.config.enabled(name));
   }
 
+  /** A JSON module from the marketplace or a file: data only (commands, autoresponders, timers). */
+  registerJson(module) {
+    const entry = { name: module.id, label: module.name ?? module.id, group: module.group ?? "Community", help: module.summary ?? "", default: false, provides: module.provides ?? "", ported: true, json: module, version: module.release ?? "", author: module.author ?? "", source: `marketplace (${this.library.source(module.id)?.source ?? "file"})`, builtin: false };
+    const at = this.registry.findIndex((m) => m.name === module.id);
+    if (at >= 0) this.registry[at] = entry;
+    else this.registry.push(entry);
+    return entry;
+  }
+
   /** Folder plugins: modules/<name>/index.js (an ES module) next to config.yaml or in the data folder. */
   scanPlugins() {
     const found = [];
@@ -94,7 +107,7 @@ export class Vectiq extends EventEmitter {
   async loadModule(name, fresh = false) {
     const m = this.module(name);
     if (!m.ported) throw new Error("it isn't in vectiq-js yet (see PORTING.md); the Python and Rust bots have it");
-    const def = await this.importModule(m, fresh);
+    const def = m.json ? buildJson(this, m.json) : await this.importModule(m, fresh);
     const commands = new Map();
     for (const c of def.commands ?? []) for (const key of [c.name, ...(c.aliases ?? [])]) commands.set(key, c);
     const entry = { def, commands, state: {} };
