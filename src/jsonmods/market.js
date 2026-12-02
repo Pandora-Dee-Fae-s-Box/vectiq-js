@@ -2,6 +2,7 @@
 // Only raw.githubusercontent.com is contacted; every file is checked against the catalog's SHA-256. Installed
 // modules live in <data>/json-modules/<id>.module.json (+ <id>.source.json), like the Python bot keeps them.
 import { createHash } from "node:crypto";
+import { MARKET_MODULES } from "../modules/market/meta.js";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -10,6 +11,10 @@ const RAW = "https://raw.githubusercontent.com";
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const ID_RE = /^[a-z][a-z0-9_]{1,31}$/;
 export const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+/** The marketplace's code modules, built in here: `module get <id>` switches one on instead of installing it. */
+export const BUILT_IN_IDS = new Set(MARKET_MODULES.map((m) => m.name));
+export const isBuiltIn = (id) => BUILT_IN_IDS.has(String(id));
 
 /** What a module's code runs on (fmt.runs): python, wasm, or nothing (a data module, which runs here). */
 export const runs = (m) => [["python", "code"], ["wasm", "wasm"]].filter(([, k]) => m?.[k]).map(([r]) => r);

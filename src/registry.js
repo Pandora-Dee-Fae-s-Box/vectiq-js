@@ -1,7 +1,9 @@
 // Every built-in Vectiq module (plus the always-on core parts), with the same names, labels, groups and help as the Python bot (modules.py).
 // `ported: false` modules exist in the Python and Rust bots but not in vectiq-js yet: they are listed so
 // `modules` shows the whole bot, and switching one on says so. PORTING.md tracks them.
-export const GROUPS = ["Safety", "Members", "Community", "Fun", "Integrations"];
+import { MARKET_MODULES } from "./modules/market/meta.js";
+
+export const GROUPS = ["Safety", "Members", "Community", "Fun", "Education", "Utility", "Integrations"];
 
 export const BUILTINS = [
   { "name": "core", "label": "Core", "group": "Community", "help": "Bot-level commands: about, ping, modules", "default": true, "provides": "", "ported": true, "always": true },
@@ -32,4 +34,6 @@ export const BUILTINS = [
   {"name": "webhooks", "label": "Webhooks", "group": "Integrations", "help": "Let outside tools (GitHub, Grafana...) post into channels, declared in YAML", "default": true, "provides": "", "ported": true},
   {"name": "mcp", "label": "MCP server", "group": "Integrations", "help": "Lets Claude or any MCP client manage your communities: channels, roles, members, messages, modules and settings", "default": false, "provides": "", "ported": true},
   {"name": "dashboard", "label": "Web dashboard", "group": "Integrations", "help": "Manage everything from a browser", "default": false, "provides": "", "ported": true},
+  // The marketplace's code modules, built in here as vectiq-rs builds them in: `module get <id>` switches one on.
+  ...MARKET_MODULES.map((m) => ({ name: m.name, label: m.label, group: m.group, help: m.help, default: false, provides: m.provides, ported: true, builtin: true, market: true, path: `market/${m.name}/index.js`, fields: m.fields })),
 ];

@@ -97,7 +97,7 @@ export class Vectiq extends EventEmitter {
   }
 
   async importModule(m, fresh = false) {
-    const url = m.file ? pathToFileURL(m.file).href : new URL(`./modules/${m.name}.js`, import.meta.url).href;
+    const url = m.file ? pathToFileURL(m.file).href : new URL(`./modules/${m.path ?? `${m.name}.js`}`, import.meta.url).href;
     const mod = await import(fresh ? `${url}?v=${Date.now()}` : url);
     const def = mod.default ?? mod.MODULE;
     if (!def?.commands && !def?.events && !def?.setup) throw new Error("it doesn't export a module (export default { commands, events, setup })");

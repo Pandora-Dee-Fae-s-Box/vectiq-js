@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { embed } from "../utils/embeds.js";
 import { GROUPS } from "../registry.js";
 import { ConfigError } from "../config.js";
-import { Marketplace, MarketError, digest, notHere, runs } from "../jsonmods/market.js";
+import { Marketplace, MarketError, digest, isBuiltIn, notHere, runs } from "../jsonmods/market.js";
 
 const VERSION = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version;
 
@@ -29,10 +29,11 @@ async function browse(ctx, search) {
   const found = cat.modules.filter((e) => !word || [e.id, e.name, e.summary, ...(e.tags ?? [])].join(" ").toLowerCase().includes(word));
   if (!found.length) return ctx.send(word ? "No module matches." : "The marketplace is empty.");
   const lines = found.slice(0, 15).map((e) => {
+    const builtin = isBuiltIn(e.id);
     const have = ctx.bot.library.source(e.id);
-    const state = have && have.sha256 === e.sha256 ? " (installed)" : have ? " (update)" : "";
+    const state = builtin ? (ctx.bot.isOn(e.id) ? " (built in, on)" : " (built in)") : have && have.sha256 === e.sha256 ? " (installed)" : have ? " (update)" : "";
     const r = e.runs ?? (e.kind === "code" ? ["python"] : []);
-    const where = e.kind === "code" ? (r.includes("python") && r.includes("wasm") ? " · Python and Rust bots" : r.includes("wasm") ? " · Rust bot" : " · Python bot") : "";
+    const where = builtin ? " · built in here" : e.kind === "code" ? (r.includes("python") && r.includes("wasm") ? " · Python and Rust bots" : r.includes("wasm") ? " · Rust bot" : " · Python bot") : "";
     return `\`${e.id}\` **${e.name ?? e.id}**${state}${where}: ${e.summary ?? ""}`;
   });
   const more = found.length > 15 ? `\n…and ${found.length - 15} more.` : "";
@@ -43,6 +44,21 @@ async function browse(ctx, search) {
 async function get(ctx, id) {
   const bot = ctx.bot;
   const mid = String(id ?? "").toLowerCase();
+  if (isBuiltIn(mid)) {
+    // built into this version: nothing is downloaded, "get" switches it on (jsonmods/market.rs)
+    let entry = null;
+    try {
+      entry = (await market(bot).catalog()).modules.find((e) => e.id === mid);
+    } catch (e) {
+      if (e instanceof MarketError) return ctx.send(`❌ ${e.message}`);
+      throw e;
+    }
+    const m = bot.module(mid);
+    const release = entry?.release ? ` ${entry.release}` : "";
+    await bot.setModule(mid, true, String(ctx.author.id));
+    const problem = bot.problems[mid] ? ` It didn't start: ${bot.problems[mid]}` : "";
+    return ctx.send(`✅ Installed ${m.label}${release} and switched it on. It's built into this version of Vectiq.${problem}`);
+  }
   const current = bot.module(mid);
   if (current && !current.json) return ctx.send(`❌ There is already a module called ${mid} (${current.source}). Change the id to install this one.`);
   let module, bytes, entry;
@@ -68,6 +84,7 @@ async function get(ctx, id) {
 async function remove(ctx, id) {
   const bot = ctx.bot;
   const m = bot.module(String(id ?? "").toLowerCase());
+  if (m?.market) return ctx.send(`❌ ${m.label} is built into this version of Vectiq, so it can't be removed. Switch it off with \`module off ${m.name}\`.`);
   if (!m?.json) return ctx.send(`❌ ${id} wasn't added from the marketplace or a JSON file.`);
   if (bot.isOn(m.name)) await bot.setModule(m.name, false, String(ctx.author.id));
   bot.stores.overrides.clear(`modules.${m.name}`);
