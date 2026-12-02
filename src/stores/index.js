@@ -1,5 +1,6 @@
 // Every SQL statement the bot runs lives here, one class per area, ported from the Python bot's stores/.
 // Same tables, same queries: a database made by one Vectiq works with the others.
+import { hamming } from "../imagecheck.js";
 const now = () => Math.floor(Date.now() / 1000);
 const DAY = 86400;
 
@@ -344,6 +345,34 @@ export class AppealStore {
   cancel(id) { this.db.execute("UPDATE ban_appeals SET status='cancelled' WHERE id=? AND status='drafting'", [id]); }
 }
 
+export class ImageBlockStore {
+  constructor(db) { this.db = db; }
+  add(gid, hash, note = "", byId = "") {
+    this.db.execute("INSERT OR IGNORE INTO image_blocks (guild_id,hash,note,by_id,at) VALUES (?,?,?,?,?)", [gid, hash, String(note).slice(0, 200), byId, now()]);
+    return this.db.scalar("SELECT id FROM image_blocks WHERE guild_id=? AND hash=?", [gid, hash]);
+  }
+  remove(gid, id) { return this.db.execute("DELETE FROM image_blocks WHERE guild_id=? AND id=?", [gid, id]) > 0; }
+  list(gid) { return this.db.all("SELECT * FROM image_blocks WHERE guild_id=? ORDER BY id DESC", [gid]); }
+  /** The closest blocked picture within `distance` differing bits, or null. */
+  match(gid, hash, distance) {
+    let best = null;
+    for (const r of this.db.all("SELECT id, hash, note FROM image_blocks WHERE guild_id=?", [gid])) {
+      const d = hamming(r.hash, hash);
+      if (d <= distance && (!best || d < best.distance)) best = { id: r.id, note: r.note, distance: d };
+    }
+    return best;
+  }
+}
+
+export class GameStatsStore {
+  constructor(db) { this.db = db; }
+  record(gid, uid, game, { won = false, drawn = false, score = 0 } = {}) {
+    this.db.execute("INSERT INTO game_stats (guild_id,user_id,game,played,won,drawn,score) VALUES (?,?,?,1,?,?,?) ON CONFLICT(guild_id,user_id,game) DO UPDATE SET played=played+1, won=won+excluded.won, drawn=drawn+excluded.drawn, score=score+excluded.score", [gid, uid, game, won ? 1 : 0, drawn ? 1 : 0, score]);
+  }
+  forUser(gid, uid) { return this.db.all("SELECT game, played, won, drawn, score FROM game_stats WHERE guild_id=? AND user_id=? ORDER BY game", [gid, uid]); }
+  leaderboard(gid, game, limit = 10) { return this.db.all("SELECT user_id, played, won, drawn, score FROM game_stats WHERE guild_id=? AND game=? ORDER BY won DESC, score DESC, user_id LIMIT ?", [gid, game, limit]); }
+}
+
 export class Stores {
   constructor(db) {
     this.settings = new SettingsStore(db);
@@ -357,5 +386,7 @@ export class Stores {
     this.giveaways = new GiveawayStore(db);
     this.tickets = new TicketStore(db);
     this.appeals = new AppealStore(db);
+    this.imageBlocks = new ImageBlockStore(db);
+    this.games = new GameStatsStore(db);
   }
 }
