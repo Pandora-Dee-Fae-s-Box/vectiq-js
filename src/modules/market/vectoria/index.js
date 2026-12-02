@@ -1,11 +1,10 @@
 // vectoria/mod.rs: Vectoria, a talking pixel-art expert on Vector bots and WebXDC. `!vec` answers in text (code
 // included), `!vectoria` in a short video. Same id, settings, commands, wording and vectoria.db as the Python module.
-// The sprite/VHS renderer from video.rs isn't in vectiq-js yet: `!vectoria` answers in text and says why.
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Notes, Store, chat, COMPACT_PROMPT, MODE_TEXT, MODE_VIDEO, PERSONA } from "./brain.js";
-import { buildSam, findSam, ready, trimSpoken } from "./video.js";
+import { buildSam, findSam, ready, render, trimSpoken } from "./video.js";
 
 const ID = "vectoria";
 let moduleBot = null; // the dashboard's panel call has no bot argument; setup remembers it
@@ -175,6 +174,8 @@ async function say(message, text) {
   return typeof message.reply === "function" ? message.reply(text) : message.channel.send(text);
 }
 
+const sayFile = (message, clip) => message.channel.send({ files: [{ attachment: clip, name: "vectoria.mp4" }] });
+
 const nameOf = (user) => user?.displayName || user?.globalName || user?.username || "someone";
 const react = async (thing, emoji) => { try { await thing?.react?.(emoji); } catch { /* no reaction */ } };
 
@@ -205,8 +206,26 @@ export async function talk(bot, message, text, mode) {
   let sent = null;
   if (mode === "video") {
     await react(message, "💻"); // "on it": the video takes a few seconds
-    void trimSpoken(said, Math.max(1, Number(cfg(bot).max_sentences) || 3), 240);
-    mode = "text";
+    const c = cfg(bot);
+    const spoken = trimSpoken(said, Math.max(1, Number(c.max_sentences) || 3), 240);
+    try {
+      const clip = await render(spoken, voice, bot.config.dataDir, {
+        voice: { pitch: Number(c.pitch ?? 40), speed: Number(c.speed ?? 72), mouth: Number(c.mouth ?? 150), throat: Number(c.throat ?? 155) },
+        size: Number(c.video_size ?? 512),
+        vhs: !!c.vhs,
+        strength: Number(c.vhs_strength ?? 1),
+        max_kb: Number(c.max_kb ?? 450),
+        subtitles: !!c.subtitles,
+      });
+      const limit = Number(c.max_kb ?? 450);
+      if (limit > 0 && clip.length > limit * 1024) throw new Error(`the clip is ${Math.round(clip.length / 1024)} KB, over the ${limit} KB limit`);
+      sent = await sayFile(message, clip);
+      mode = "video";
+    } catch (e) {
+      console.log("[vectoria] no video for this reply:", e.message);
+      mode = "text";
+      note = `\n\n-# No video: ${e.message}.`;
+    }
   }
   if (!sent) sent = await say(message, cut(said + note, MAX_TEXT));
   if (sent?.id) {

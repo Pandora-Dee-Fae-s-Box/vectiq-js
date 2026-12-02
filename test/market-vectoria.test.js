@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setup } from "./fake.js";
 import { store } from "../src/modules/market/vectoria/index.js";
+import { rateArgs, sayable } from "../src/modules/market/vectoria/video.js";
 
 const FILE = fileURLToPath(new URL("../src/modules/market/vectoria/index.js", import.meta.url));
 const ANSWER = "Call sendUpdate with a payload. That updates the mini app.";
@@ -83,4 +84,10 @@ test("vectoria: her sprite is sent as a file and the model's errors are reported
   t.bot.fetch = async () => ({ status: 500, text: async () => "down" });
   const replies = await t.say("alice", "!vec anything");
   assert.deepEqual(replies, ["My brain's offline right now (I can't reach the model). Try again in a bit."]);
+});
+
+test("vectoria: SAM gets plain ASCII and the rate keeps the clip under the limit", () => {
+  assert.equal(sayable("`webxdc` & npub — ok"), "web ex dee cee and en pub , ok");
+  assert.deepEqual(rateArgs(10, 450), ["-crf", "31", "-maxrate", "318k", "-bufsize", "636k"]);
+  assert.deepEqual(rateArgs(0, 450), ["-crf", "31"]);
 });

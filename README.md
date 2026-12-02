@@ -146,8 +146,9 @@ under its id.
 
 - **Vectoria** (`vectoria`): `!vec`, `!vectoria`, `!vecmemory`, `!vecforget`, `!vecface`, `!vecprofile`, `!vecvoice`.
   An Ollama/OpenAI-compatible persona with per-person memory. `ollama_host`, `model`, `api_key_env`, `allow_dms`,
-  `channels`, and the persona/KB settings. Talking videos need a renderer, which JS doesn't have: `!vectoria`
-  answers in text with a note.
+  `channels`, and the persona/KB settings. `!vectoria` renders a short lip-synced, subtitled VHS clip with her
+  sprite and SAM's voice (`!vecvoice` builds SAM; needs `ffmpeg`/`ffprobe`), falling back to text with a note
+  when a piece is missing.
 - **Kitsune** (`kitsune`): `!kit`, `!kitsune`, `!kitmemory`, `!kitforget`, `!kitface`, `!kitprofile`. Chat, memory,
   moods and reactions; `!kitsune` makes a lip-synced video when `ffmpeg`, NovelAI (`novelai_token_env`) and the
   sprites are available, otherwise text.
@@ -171,7 +172,6 @@ under its id.
 - Rank and leaderboard image cards: `!rank` and `!leaderboard` send text.
 - Drawn event banners and the picture calendar: `!calendar` and event posts are text/embeds.
 - Music now-playing and queue cards: text and embeds.
-- Vectoria's sprite/VHS videos: `!vectoria` answers in text.
 - Python-only ML nudity detectors (`nudenet`, `nsfw-detector`): use `http` or `sightengine` instead.
 - Sentire's binary isn't built or downloaded by vectiq-js; point `sentire.binary` at one.
 
