@@ -315,6 +315,35 @@ export class TicketStore {
   openTickets(gid) { return this.db.all("SELECT * FROM tickets WHERE guild_id=? AND status='open' ORDER BY id", [gid]); }
 }
 
+export class AppealStore {
+  constructor(db) { this.db = db; }
+  start(gid, uid) {
+    this.db.execute("UPDATE ban_appeals SET status='cancelled' WHERE user_id=? AND status='drafting'", [uid]);
+    const t = now();
+    const id = this.db.insert("INSERT INTO ban_appeals (guild_id,user_id,status,created_at) VALUES (?,?,'drafting',?)", [gid, uid, t]);
+    return { id, guild_id: gid, user_id: uid, text: "", status: "drafting", created_at: t };
+  }
+  get(id) { return this.db.one("SELECT * FROM ban_appeals WHERE id=?", [id]); }
+  draftOf(uid) { return this.db.one("SELECT * FROM ban_appeals WHERE user_id=? AND status='drafting' ORDER BY id DESC LIMIT 1", [uid]); }
+  byMessage(messageId) { return this.db.one("SELECT * FROM ban_appeals WHERE message_id=? AND status='pending'", [messageId]); }
+  latest(gid, uid, ...statuses) {
+    return this.db.one(`SELECT * FROM ban_appeals WHERE guild_id=? AND user_id=? AND status IN (${statuses.map(() => "?").join(",")}) ORDER BY id DESC LIMIT 1`, [gid, uid, ...statuses]);
+  }
+  pending(gid) { return this.db.all("SELECT * FROM ban_appeals WHERE guild_id=? AND status='pending' ORDER BY id", [gid]); }
+  saveDraft(id, text) { this.db.execute("UPDATE ban_appeals SET text=? WHERE id=? AND status='drafting'", [text, id]); }
+  submit(id, text, channelId, messageId) { this.db.execute("UPDATE ban_appeals SET text=?, status='pending', channel_id=?, message_id=? WHERE id=?", [text, channelId, messageId, id]); }
+  vote(id, voter, approve) {
+    this.db.execute("INSERT INTO ban_appeal_votes (appeal_id,voter_id,approve,at) VALUES (?,?,?,?) ON CONFLICT(appeal_id,voter_id) DO UPDATE SET approve=excluded.approve, at=excluded.at", [id, voter, approve ? 1 : 0, now()]);
+    return this.tally(id);
+  }
+  tally(id) {
+    const n = Object.fromEntries(this.db.all("SELECT approve, COUNT(*) AS n FROM ban_appeal_votes WHERE appeal_id=? GROUP BY approve", [id]).map((r) => [r.approve, r.n]));
+    return [n[1] ?? 0, n[0] ?? 0];
+  }
+  decide(id, status) { return this.db.execute("UPDATE ban_appeals SET status=?, decided_at=? WHERE id=? AND status='pending'", [status, now(), id]) > 0; }
+  cancel(id) { this.db.execute("UPDATE ban_appeals SET status='cancelled' WHERE id=? AND status='drafting'", [id]); }
+}
+
 export class Stores {
   constructor(db) {
     this.settings = new SettingsStore(db);
@@ -327,5 +356,6 @@ export class Stores {
     this.roleMenus = new RoleMenuStore(db);
     this.giveaways = new GiveawayStore(db);
     this.tickets = new TicketStore(db);
+    this.appeals = new AppealStore(db);
   }
 }

@@ -21,15 +21,16 @@ export class Vectiq extends EventEmitter {
     this.db = db;
     this.stores = new Stores(db);
     this.config.applyOverrides(this.stores.overrides.all());
-    this.client = client ?? new Client({ dataDir: config.dataDir });
+    this.client = client ?? new Client({ dataDir: config.dataDir, webhookBaseUrl: config.get("webhooks.server.base_url") || undefined });
     this.registry = [...BUILTINS.map((m) => ({ ...m, source: "built-in", builtin: true }))];
     this.loaded = new Map(); // name -> { def, commands: Map }
     this.problems = {}; // name -> why it is on but not running
+    this.checks = []; // async (ctx) => void; throw CheckFailure to stop a command (discord.py's bot checks)
     this.pluginProblems = {}; // folder -> why it couldn't load
     this.library = new Library(config.dataDir);
     for (const m of this.library.all()) this.registerJson(m);
     this.client.on("messageCreate", (m) => this.onMessage(m).catch((e) => log("message handler failed:", e)));
-    for (const ev of ["guildMemberAdd", "guildMemberRemove", "messageReactionAdd", "messageReactionRemove", "interactionCreate"]) {
+    for (const ev of ["guildMemberAdd", "guildMemberRemove", "messageReactionAdd", "messageReactionRemove", "interactionCreate", "guildCreate"]) {
       this.client.on(ev, (...a) => this.dispatchEvent(ev, ...a));
     }
     this.client.on("error", (e) => log("client error:", e?.message ?? e));
@@ -187,6 +188,18 @@ export class Vectiq extends EventEmitter {
     }
   }
 
+  /** Every command of the modules that are on: [qualifiedName, module]. */
+  walkCommands() {
+    const out = [];
+    for (const [module, { def }] of this.loaded) {
+      for (const c of def.commands ?? []) {
+        out.push([c.name, module]);
+        for (const s of c.subcommands ?? []) out.push([`${c.name} ${s.name}`, module]);
+      }
+    }
+    return out;
+  }
+
   findCommand(word) {
     for (const [module, { commands, def }] of this.loaded) {
       const c = commands.get(word);
@@ -218,12 +231,14 @@ export class Vectiq extends EventEmitter {
         const child = sub && cmd.subcommands.find((s) => s.name === sub || s.aliases?.includes(sub));
         if (child) {
           checkCommand(ctx, cmd);
-          cmd = { ...child, qualifiedName: `${cmd.name} ${child.name}` };
+          cmd = { ...child, qualifiedName: `${cmd.name} ${child.name}`, root: cmd.name };
           rest = rest.slice(sub.length).trimStart();
         }
       }
       ctx.command = cmd;
+      ctx.module = found.module ? this.module(found.module) : null;
       checkCommand(ctx, cmd);
+      for (const check of this.checks) await check(ctx);
       const values = await parseArgs(ctx, cmd, rest);
       await cmd.run(ctx, ...values);
     } catch (e) {
