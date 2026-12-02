@@ -37,12 +37,15 @@ export function setup(configYaml = "") {
   client.users = { fetch: async (id) => ({ id, username: null }) };
   client.destroy = async () => {};
   const sent = [];
-  const channel = { id: "chan1", name: "general", send: async (p) => (sent.push(p), { react: async () => {}, delete: async () => {} }), bulkDelete: async (n) => ({ size: n }) };
+  let n = 0;
+  const reacts = [];
+  const makeChannel = (id, name) => ({ id, name, send: async (p) => (sent.push(p), { id: `msg${++n}`, react: async (e) => reacts.push(e), delete: async () => {} }), bulkDelete: async (k) => ({ size: k }), grantAccess: async () => {}, delete: async () => {} });
+  const channel = makeChannel("chan1", "general");
   const guild = {
     id: "guild1", name: "Test", ownerId: OWNER, memberCount: 3,
     members: { cache: new Map(), resolve(id) { return this.cache.get(id) ?? null; }, fetch: async () => null },
     roles: { cache: new Map(), everyone: { id: "everyone" }, resolve(id) { return this.cache.get(id) ?? null; }, create: async ({ name }) => { const r = { id: `role-${name}`, name }; guild.roles.cache.set(r.id, r); return r; } },
-    channels: { cache: new Map([[channel.id, channel]]), resolve: (id) => (id === channel.id ? channel : null) },
+    channels: { cache: new Map([[channel.id, channel]]), resolve(id) { return this.cache.get(id) ?? null; }, async create({ name }) { const c = makeChannel(`chan-${name}`, name); this.cache.set(c.id, c); return c; } },
     bans: { fetch: async () => new Map(), remove: async () => {} },
   };
   client.guilds.cache.set(guild.id, guild);
@@ -55,5 +58,10 @@ export function setup(configYaml = "") {
     await bot.onMessage({ content, author: m.user, member: m, guild, channel, delete: async () => {} });
     return sent.slice(before).map((p) => (typeof p === "string" ? { content: p } : p)).map((p) => [p.content, ...(p.embeds ?? []).map((e) => [e.title, e.description, ...(e.fields ?? []).map((f) => `${f.name}: ${f.value}`), e.footer?.text].filter(Boolean).join("\n"))].filter(Boolean).join("\n"));
   }
-  return { bot, db, config, guild, channel, sent, people, say };
+  /** React as someone to a message the bot sent. */
+  async function react(who, messageId, emoji, added = true) {
+    const reaction = { emoji: { name: emoji, toString: () => emoji }, message: { id: messageId, guild, channel, guildId: guild.id } };
+    await bot.dispatchEvent(added ? "messageReactionAdd" : "messageReactionRemove", reaction, people[who].user);
+  }
+  return { bot, db, config, guild, channel, sent, people, say, react, reacts };
 }

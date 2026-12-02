@@ -25,7 +25,7 @@ export class Vectiq extends EventEmitter {
     this.problems = {}; // name -> why it is on but not running
     this.pluginProblems = {}; // folder -> why it couldn't load
     this.client.on("messageCreate", (m) => this.onMessage(m).catch((e) => log("message handler failed:", e)));
-    for (const ev of ["guildMemberAdd", "guildMemberRemove", "messageReactionAdd", "interactionCreate"]) {
+    for (const ev of ["guildMemberAdd", "guildMemberRemove", "messageReactionAdd", "messageReactionRemove", "interactionCreate"]) {
       this.client.on(ev, (...a) => this.dispatchEvent(ev, ...a));
     }
     this.client.on("error", (e) => log("client error:", e?.message ?? e));

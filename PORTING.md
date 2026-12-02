@@ -24,14 +24,14 @@ vectiq-js is a one-to-one port of [Vectiq](https://github.com/lucky-edgelord/aio
 | `securitycam` | Security cam | ⬜ not yet |
 | `welcome` | Welcome | ✅ ported |
 | `onboarding` | Onboarding | ⬜ not yet |
-| `roles` | Role menus | ⬜ not yet |
-| `tickets` | Tickets | ⬜ not yet |
+| `roles` | Role menus | ✅ ported |
+| `tickets` | Tickets | ✅ ported |
 | `events` | Event calendar | ⬜ not yet |
 | `notifications` | Stream & video alerts | ⬜ not yet |
 | `utility` | Utility | ✅ ported |
 | `leveling` | Leveling | ✅ ported |
 | `economy` | Economy | ✅ ported |
-| `giveaways` | Giveaways | ⬜ not yet |
+| `giveaways` | Giveaways | ✅ ported |
 | `music` | Music | ⬜ not yet |
 | `games` | Mini games | ⬜ not yet |
 | `webhooks` | Webhooks | ⬜ not yet |
