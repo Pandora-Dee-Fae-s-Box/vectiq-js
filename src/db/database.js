@@ -1,16 +1,41 @@
 // SQLite through Node's built-in node:sqlite. The calls are synchronous (one Node thread owns the file),
 // so a transaction is just a function run between BEGIN and COMMIT: nothing else can interleave.
 import { DatabaseSync } from "node:sqlite";
-import { mkdirSync } from "node:fs";
+import { copyFileSync, mkdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 import { MIGRATIONS } from "./migrations.js";
 
 export class Database {
   /** @param {string} path a file, or ":memory:" */
   constructor(path) {
+    this.path = path;
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
-    this.db = new DatabaseSync(path);
+    this.open();
+    this.migrate();
+  }
+
+  open() {
+    this.db = new DatabaseSync(this.path);
     this.db.exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;");
+  }
+
+  /** A consistent copy of the database in another file (for restore points). */
+  snapshot(dest) {
+    rmSync(dest, { force: true });
+    this.db.exec(`VACUUM INTO '${String(dest).replaceAll("'", "''")}'`);
+  }
+
+  /** Replace this database with a copy from a file, in place, then bring the schema up to date. */
+  restoreFrom(file) {
+    const probe = new DatabaseSync(file, { readOnly: true });
+    const v = probe.prepare("PRAGMA user_version").get().user_version;
+    probe.close();
+    if (v > MIGRATIONS.length) throw new RangeError("that restore point is from a newer version of Vectiq");
+    if (this.path === ":memory:") throw new Error("an in-memory database can't be restored");
+    this.db.close();
+    for (const ext of ["-wal", "-shm"]) rmSync(this.path + ext, { force: true });
+    copyFileSync(file, this.path);
+    this.open();
     this.migrate();
   }
 

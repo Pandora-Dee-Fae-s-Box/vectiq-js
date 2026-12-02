@@ -30,7 +30,7 @@ export function setup(configYaml = "") {
   const dir = mkdtempSync(join(tmpdir(), "vectiq-js-"));
   writeFileSync(join(dir, "config.yaml"), `owners: ["${OWNER}"]\ndata_dir: ${JSON.stringify(dir)}\n${configYaml}`);
   const config = new Config(join(dir, "config.yaml"));
-  const db = new Database(":memory:");
+  const db = new Database(join(dir, "vectiq.db"));
   const client = new EventEmitter();
   client.user = { id: "npub1bot" };
   client.guilds = { cache: new Map() };
