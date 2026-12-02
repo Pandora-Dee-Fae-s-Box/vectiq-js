@@ -4,3 +4,5 @@ config.yaml
 .env
 *.db
 *.db-*
+
+!src/games/data/
