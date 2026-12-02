@@ -98,7 +98,8 @@ test("modules switch live and the choice is kept like a dashboard change", async
   assert.equal(JSON.parse(db.one("SELECT value FROM config_overrides WHERE path='modules.economy'").value), false);
   assert.deepEqual(await say("owner", "!module on economy"), ["✅ Economy is on."]);
   assert.equal(db.one("SELECT value FROM config_overrides WHERE path='modules.economy'"), null, "back to the file's value: override cleared");
-  assert.match((await say("owner", "!module on music"))[0], /^⚠️ Music is on but didn't start: it isn't in vectiq-js yet/);
-  assert.match((await say("alice", "!modules"))[0], /🟢 \*\*Moderation\*\* `moderation`[\s\S]*not in vectiq-js yet/);
+  assert.deepEqual(await say("owner", "!module on music"), ["✅ Music is on."]);
+  assert.ok(bot.loaded.has("music"));
+  assert.doesNotMatch((await say("alice", "!modules"))[0], /not in vectiq-js yet/);
   assert.ok(bot.loaded.has("core"));
 });

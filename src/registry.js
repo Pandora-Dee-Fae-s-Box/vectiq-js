@@ -27,7 +27,7 @@ export const BUILTINS = [
   {"name": "leveling", "label": "Leveling", "group": "Fun", "help": "XP for chatting, levels, rank cards, role rewards", "default": true, "provides": "", "ported": true},
   {"name": "economy", "label": "Economy", "group": "Fun", "help": "Coins, daily and work rewards, shop", "default": true, "provides": "", "ported": true},
   {"name": "giveaways", "label": "Giveaways", "group": "Fun", "help": "Timed giveaways with reaction entry", "default": true, "provides": "", "ported": true},
-  {"name": "music", "label": "Music", "group": "Fun", "help": "Plays music in voice channels: search or links, a queue, loops, filters, vote-skips and a DJ role", "default": false, "provides": "", "ported": false},
+  {"name": "music", "label": "Music", "group": "Fun", "help": "Plays music in voice channels: search or links, a queue, loops, filters, vote-skips and a DJ role", "default": false, "provides": "", "ported": true},
   {"name": "games", "label": "Mini games", "group": "Fun", "help": "WebXDC mini games refereed by the bot", "default": true, "provides": "", "ported": true},
   {"name": "webhooks", "label": "Webhooks", "group": "Integrations", "help": "Let outside tools (GitHub, Grafana...) post into channels, declared in YAML", "default": true, "provides": "", "ported": true},
   {"name": "mcp", "label": "MCP server", "group": "Integrations", "help": "Lets Claude or any MCP client manage your communities: channels, roles, members, messages, modules and settings", "default": false, "provides": "", "ported": true},
