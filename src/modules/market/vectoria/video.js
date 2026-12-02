@@ -5,7 +5,7 @@ import { delimiter, join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn, spawnSync } from "node:child_process";
 import { duration, loadAudio, frameRms, mouthFrom, blinkTrack, srtText, escapeFilterPath } from "../kitsune/video.js";
-import { breakLines } from "../kitsune/text.js";
+import { breakLines, punctSplit } from "../kitsune/text.js";
 
 export const SAM_REPO = "https://github.com/s-macke/SAM";
 export const FPS = 24;
@@ -67,9 +67,9 @@ const ABBREV = /(?:\b(?:e\.g|i\.e|etc|vs|mr|mrs|ms|dr|st|no|approx)\.|\b[A-Za-z]
 /** Sentences, one thought per line: a line break always ends one. "e.g.", "Mr." and the like don't. */
 export function sentences(text) {
   const out = [];
-  for (const line of String(text).trim().split("\n").filter(Boolean)) {
+  for (const line of String(text).trim().split("\n").filter((l) => l !== "")) {
     const parts = [];
-    for (const piece of line.split(/(?<=[.!?])\s+/)) {
+    for (const piece of punctSplit(line)) {
       if (parts.length && ABBREV.test(parts[parts.length - 1])) {
         parts[parts.length - 1] += ` ${piece}`;
       } else if (piece.trim()) {
@@ -203,12 +203,13 @@ function compiler() {
 }
 
 /** Clone SAM and compile it into <data>/vectoria/SAM/sam (needs git and a C compiler). Blocking. */
-export function buildSam(dataDir) {
+export async function buildSam(dataDir) {
   const cc = compiler();
   const home = samHome(dataDir);
   if (existsSync(join(home, ".git"))) {
     spawnSync("git", ["-C", home, "pull", "--ff-only", "-q"], { encoding: "utf8", timeout: 120_000 });
   } else {
+    rmSync(home, { recursive: true, force: true });
     mkdirSync(join(dataDir, "vectoria"), { recursive: true });
     run("git", ["clone", "-q", "--depth", "1", SAM_REPO, home], 180);
   }
@@ -217,6 +218,7 @@ export function buildSam(dataDir) {
   // -fcommon: SAM defines globals in headers; modern compilers default to -fno-common. No SDL needed for -wav.
   run(cc, ["-O2", "-fcommon", "-w", "-o", bin, ...sources], 300);
   accessSync(bin, constants.X_OK);
+  await speak(bin, "Vectoria is alive.", {}); // it compiled, but does it talk?
   return bin;
 }
 
@@ -350,16 +352,7 @@ async function frames(size, vhs, strength) {
   const out = {};
   for (const [name, bytes] of Object.entries(SPRITES)) {
     const raw = await composite(size, bytes);
-    if (vhs && strength > 0) {
-      try {
-        out[name] = await styleFrame(raw, size, strength);
-      } catch (e) {
-        console.log("[vectoria] the VHS look failed, using the plain frames:", e.message);
-        out[name] = raw;
-      }
-    } else {
-      out[name] = raw;
-    }
+    out[name] = vhs && strength > 0 ? await styleFrame(raw, size, strength) : raw;
   }
   FRAME_CACHE.set(key, out);
   return out;
@@ -414,8 +407,19 @@ async function encodeWith(frames, args, outPath) {
   const err = [];
   child.stderr.on("data", (b) => err.push(b));
   const closed = new Promise((resolve, reject) => {
-    child.on("error", (e) => reject(new Error(e.code === "ENOENT" ? "ffmpeg is not installed" : `ffmpeg failed: ${e.message}`)));
-    child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg failed: ${tail(Buffer.concat(err).toString("utf8"), 400)}`))));
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error("ffmpeg took too long"));
+    }, 300_000);
+    child.on("error", (e) => {
+      clearTimeout(timer);
+      reject(new Error(e.code === "ENOENT" ? "ffmpeg is not installed" : `ffmpeg failed: ${e.message}`));
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error(`ffmpeg failed: ${tail(Buffer.concat(err).toString("utf8"), 400)}`));
+    });
   });
   await Promise.all([writeFrames(child, frames), closed]);
   return readFileSync(outPath);

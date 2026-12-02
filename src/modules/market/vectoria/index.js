@@ -12,6 +12,19 @@ const THUMBS = [["👍", 1], ["👎", -1]];
 const PROFILE_NAME = "Vectoria";
 const PROFILE_ABOUT = "Vector SDK and WebXDC expert. Ask me with !vec (text) or !vectoria (a short video).";
 const MAX_TEXT = 3800;
+const MAX_RENDERS = 2; // like vectoria-rs: two videos render at once, the rest wait
+let renders = 0;
+const renderQueue = [];
+async function renderSlot(fn) {
+  if (renders >= MAX_RENDERS) await new Promise((resolve) => renderQueue.push(resolve));
+  renders += 1;
+  try {
+    return await fn();
+  } finally {
+    renders -= 1;
+    renderQueue.shift()?.();
+  }
+}
 const NOTES = new Notes();
 
 export const DEFAULTS = {
@@ -174,7 +187,10 @@ async function say(message, text) {
   return typeof message.reply === "function" ? message.reply(text) : message.channel.send(text);
 }
 
-const sayFile = (message, clip) => message.channel.send({ files: [{ attachment: clip, name: "vectoria.mp4" }] });
+const sayFile = (message, clip) => {
+  const payload = { files: [{ attachment: clip, name: "vectoria.mp4" }] };
+  return typeof message.reply === "function" ? message.reply(payload) : message.channel.send(payload);
+};
 
 const nameOf = (user) => user?.displayName || user?.globalName || user?.username || "someone";
 const react = async (thing, emoji) => { try { await thing?.react?.(emoji); } catch { /* no reaction */ } };
@@ -209,22 +225,22 @@ export async function talk(bot, message, text, mode) {
     const c = cfg(bot);
     const spoken = trimSpoken(said, Math.max(1, Number(c.max_sentences) || 3), 240);
     try {
-      const clip = await render(spoken, voice, bot.config.dataDir, {
+      const clip = await renderSlot(() => render(spoken, voice, bot.config.dataDir, {
         voice: { pitch: Number(c.pitch ?? 40), speed: Number(c.speed ?? 72), mouth: Number(c.mouth ?? 150), throat: Number(c.throat ?? 155) },
         size: Number(c.video_size ?? 512),
         vhs: !!c.vhs,
         strength: Number(c.vhs_strength ?? 1),
         max_kb: Number(c.max_kb ?? 450),
         subtitles: !!c.subtitles,
-      });
+      }));
       const limit = Number(c.max_kb ?? 450);
       if (limit > 0 && clip.length > limit * 1024) throw new Error(`the clip is ${Math.round(clip.length / 1024)} KB, over the ${limit} KB limit`);
       sent = await sayFile(message, clip);
       mode = "video";
     } catch (e) {
+      state(bot).lastError = e.message;
       console.log("[vectoria] no video for this reply:", e.message);
       mode = "text";
-      note = `\n\n-# No video: ${e.message}.`;
     }
   }
   if (!sent) sent = await say(message, cut(said + note, MAX_TEXT));
