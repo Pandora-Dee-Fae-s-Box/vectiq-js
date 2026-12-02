@@ -6,3 +6,4 @@ config.yaml
 *.db-*
 
 !src/games/data/
+!src/modules/market/*/data/
