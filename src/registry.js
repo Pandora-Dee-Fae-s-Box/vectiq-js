@@ -15,7 +15,7 @@ export const BUILTINS = [
   {"name": "imageguard", "label": "Image guard", "group": "Safety", "help": "Polices pictures: a blocklist of known images, and optional nudity detection on this computer", "default": false, "provides": "", "ported": true},
   {"name": "sentire", "label": "Sentire", "group": "Safety", "help": "Automod by Sentire (VectorPrivacy), run by you: screens messages, strikes that decay, raid containment and media checks", "default": false, "provides": "automod", "ported": false},
   {"name": "sentire_official", "label": "Sentire (official)", "group": "Safety", "help": "Automod by the official Sentire-001 bot that VectorPrivacy runs: Vectiq invites it and manages its role; nothing to build", "default": false, "provides": "automod", "ported": false},
-  {"name": "verification", "label": "Verification", "group": "Safety", "help": "New members prove they're human before they can join in", "default": true, "provides": "", "ported": false},
+  {"name": "verification", "label": "Verification", "group": "Safety", "help": "New members prove they're human before they can join in", "default": true, "provides": "", "ported": true},
   {"name": "securitycam", "label": "Security cam", "group": "Safety", "help": "Copies every message into one staff channel", "default": false, "provides": "", "ported": true},
   {"name": "welcome", "label": "Welcome", "group": "Members", "help": "Welcome and goodbye messages, optional welcome DM", "default": true, "provides": "", "ported": true},
   {"name": "onboarding", "label": "Onboarding", "group": "Members", "help": "Welcome, verify, pick roles; tracked per member", "default": true, "provides": "", "ported": false},

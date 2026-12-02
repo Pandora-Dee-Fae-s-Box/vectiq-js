@@ -1,6 +1,7 @@
 // Every SQL statement the bot runs lives here, one class per area, ported from the Python bot's stores/.
 // Same tables, same queries: a database made by one Vectiq works with the others.
 import { hamming } from "../imagecheck.js";
+import { createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 const now = () => Math.floor(Date.now() / 1000);
 const DAY = 86400;
 
@@ -68,8 +69,74 @@ export class ModerationStore {
 }
 
 /** Softbans: kicked again whenever they come back (stores/gate.py). */
+/** Bound and normalise the browser's fingerprint before hashing (an untrusted anti-abuse signal). */
+export function canonicalFingerprint(raw) {
+  if (typeof raw !== "string" || raw.length > 4096) return null;
+  let v;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(v) || v.length !== 11 || v[0] !== "v1" || !v[1] || v.some((x) => typeof x !== "string" || x.length > 512 || /[\x00-\x1f]/.test(x))) return null;
+  // json.dumps(separators=(",", ":")) escapes non-ASCII; do the same so hashes match the Python bot
+  return JSON.stringify(v).replace(/[\u0080-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+/** Verification records, one-time web links, device marks and softbans (ideas from GateBot, MIT). */
 export class GateStore {
-  constructor(db) { this.db = db; }
+  constructor(db) { this.db = db; this._key = null; }
+  /** A random secret kept in the database, so device hashes can't be reversed by guessing IPs. */
+  key() {
+    if (!this._key) {
+      const sql = "SELECT value FROM guild_settings WHERE guild_id='*' AND key='gate:hash_key'";
+      if (!this.db.one(sql)) this.db.execute("INSERT OR IGNORE INTO guild_settings (guild_id,key,value) VALUES ('*','gate:hash_key',?)", [JSON.stringify(randomBytes(32).toString("hex"))]);
+      this._key = Buffer.from(JSON.parse(this.db.one(sql).value), "hex");
+    }
+    return this._key;
+  }
+  deviceHashes(gid, { ip, cookie, fingerprint }) {
+    const parts = [fingerprint && `fingerprint:${fingerprint}`, cookie && `cookie:${cookie}`, ip && `ip:${ip}`].filter(Boolean);
+    return [...new Set(parts.map((p) => createHmac("sha256", this.key()).update(`${gid}|${p}`).digest("hex")))].sort();
+  }
+  isVerified(gid, uid) { return !!this.db.one("SELECT 1 FROM verified_members WHERE guild_id=? AND user_id=?", [gid, uid]); }
+  isAdult(gid, uid) { return !!this.db.one("SELECT is_adult FROM verified_members WHERE guild_id=? AND user_id=?", [gid, uid])?.is_adult; }
+  markVerified(gid, uid, { method, isAdult = false }, db = this.db) {
+    db.execute("INSERT INTO verified_members (guild_id,user_id,verified_at,is_adult,method) VALUES (?,?,?,?,?) ON CONFLICT(guild_id,user_id) DO UPDATE SET verified_at=excluded.verified_at, is_adult=MAX(is_adult, excluded.is_adult), method=excluded.method", [gid, uid, now(), isAdult ? 1 : 0, method]);
+  }
+  /** Record the verification unless any device hash was used in the last `days`. False on a duplicate. */
+  tryMarkDeviceVerified(gid, uid, hashes, { days, isAdult, method = "captcha" }) {
+    const t = now();
+    return this.db.transaction((db) => {
+      db.execute("DELETE FROM verify_marks WHERE at <= ?", [t - days * DAY]);
+      if (hashes.some((h) => db.one("SELECT 1 FROM verify_marks WHERE guild_id=? AND hash=?", [gid, h]))) return false;
+      for (const h of hashes) db.execute("INSERT OR REPLACE INTO verify_marks (guild_id,hash,at) VALUES (?,?,?)", [gid, h, t]);
+      this.markVerified(gid, uid, { method, isAdult }, db);
+      return true;
+    });
+  }
+  unverify(gid, uid) { return this.db.execute("DELETE FROM verified_members WHERE guild_id=? AND user_id=?", [gid, uid]) > 0; }
+  reset(gid) { for (const t of ["verified_members", "verify_links", "verify_marks"]) this.db.execute(`DELETE FROM ${t} WHERE guild_id=?`, [gid]); }
+  count(gid) { return this.db.scalar("SELECT COUNT(*) FROM verified_members WHERE guild_id=?", [gid], 0); }
+  prune({ markDays, linkMinutes }) {
+    this.db.execute("DELETE FROM verify_marks WHERE at <= ?", [now() - markDays * DAY]);
+    this.db.execute("DELETE FROM verify_links WHERE created_at <= ?", [now() - Math.max(linkMinutes * 60, 3600)]);
+  }
+  /** A fresh link replaces the member's older ones, so only the newest works. */
+  newLink(gid, uid, channelId = "") {
+    const token = randomBytes(24).toString("base64url");
+    this.db.transaction((db) => {
+      db.execute("DELETE FROM verify_links WHERE guild_id=? AND user_id=?", [gid, uid]);
+      db.execute("INSERT INTO verify_links (token,guild_id,user_id,channel_id,created_at) VALUES (?,?,?,?,?)", [token, gid, uid, channelId, now()]);
+    });
+    return token;
+  }
+  link(token, minutes) {
+    const r = this.db.one("SELECT * FROM verify_links WHERE token=?", [token]);
+    return !r || r.created_at < Date.now() / 1000 - minutes * 60 ? null : r;
+  }
+  claim(token) { return this.db.execute("UPDATE verify_links SET used=1 WHERE token=? AND used=0", [token]) > 0; }
+  release(token) { this.db.execute("UPDATE verify_links SET used=0 WHERE token=?", [token]); }
   softban(gid, uid, reason = "", by = "") {
     this.db.execute("INSERT INTO softbans (guild_id,user_id,reason,by_id,kicks,banned_at) VALUES (?,?,?,?,0,?) ON CONFLICT(guild_id,user_id) DO UPDATE SET reason=excluded.reason, by_id=excluded.by_id", [gid, uid, reason, by, now()]);
   }
@@ -79,6 +146,38 @@ export class GateStore {
     return this.db.scalar("SELECT kicks FROM softbans WHERE guild_id=? AND user_id=?", [gid, uid], 0);
   }
   unsoftban(gid, uid) { return this.db.execute("DELETE FROM softbans WHERE guild_id=? AND user_id=?", [gid, uid]) > 0; }
+  softbans(gid) { return this.db.all("SELECT * FROM softbans WHERE guild_id=? ORDER BY banned_at DESC", [gid]); }
+}
+
+/** Pending question-mode challenges (a small sum). */
+export class VerificationStore {
+  constructor(db) { this.db = db; }
+  static makeQuestion(rng = (lo, hi) => randomInt(lo, hi + 1)) {
+    const a = rng(2, 12), b = rng(2, 12);
+    return [`What is ${a} + ${b}?`, String(a + b)];
+  }
+  start(gid, uid) {
+    const [q, a] = VerificationStore.makeQuestion();
+    this.db.execute("INSERT INTO verifications (guild_id,user_id,question,answer,created_at) VALUES (?,?,?,?,?) ON CONFLICT(guild_id,user_id) DO UPDATE SET question=excluded.question, answer=excluded.answer, attempts=0, created_at=excluded.created_at", [gid, uid, q, a, now()]);
+    return q;
+  }
+  pending(gid, uid) { return this.db.one("SELECT question, attempts FROM verifications WHERE guild_id=? AND user_id=?", [gid, uid]); }
+  /** ok, wrong, locked or none (no challenge pending). */
+  attempt(gid, uid, given, maxAttempts) {
+    return this.db.transaction((db) => {
+      const r = db.one("SELECT answer, attempts FROM verifications WHERE guild_id=? AND user_id=?", [gid, uid]);
+      if (!r) return "none";
+      if (r.attempts >= maxAttempts) return "locked";
+      const x = Buffer.from(r.answer), y = Buffer.from(String(given).trim());
+      if (x.length === y.length && timingSafeEqual(x, y)) {
+        db.execute("DELETE FROM verifications WHERE guild_id=? AND user_id=?", [gid, uid]);
+        return "ok";
+      }
+      db.execute("UPDATE verifications SET attempts=attempts+1 WHERE guild_id=? AND user_id=?", [gid, uid]);
+      return r.attempts + 1 >= maxAttempts ? "locked" : "wrong";
+    });
+  }
+  clear(gid, uid) { this.db.execute("DELETE FROM verifications WHERE guild_id=? AND user_id=?", [gid, uid]); }
 }
 
 const ensureWallet = (db, gid, uid, start) => db.execute("INSERT OR IGNORE INTO wallets (guild_id,user_id,balance) VALUES (?,?,?)", [gid, uid, start]);
@@ -388,5 +487,6 @@ export class Stores {
     this.appeals = new AppealStore(db);
     this.imageBlocks = new ImageBlockStore(db);
     this.games = new GameStatsStore(db);
+    this.verification = new VerificationStore(db);
   }
 }
