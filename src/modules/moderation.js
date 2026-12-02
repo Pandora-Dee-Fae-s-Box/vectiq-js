@@ -46,6 +46,8 @@ export async function kickOnSight(bot, guild, member, { count = true } = {}) {
 export async function record(bot, guild, user, moderator, action, reason, { expiresAt = null } = {}) {
   const c = bot.stores.moderation.add(String(guild.id), String(user.id), String(moderator.id), action, reason, { expiresAt });
   bot.emitEvent(guild, "mod", `Case #${c.id}`, `${nameOf(user)} · ${action} · ${reason || "no reason"}`);
+  // vector-sdk-js has no ban event: say so ourselves (appeals invites the person to appeal)
+  if (action === "ban" || action === "tempban") void bot.dispatchEvent("guildBanAdd", { guild, user });
   const ref = bot.config.get("moderation.log_channel", "");
   if (ref) await bot.logTo(guild, ref, `Case #${c.id}: ${action}`, `**User:** ${nameOf(user)}\n**Moderator:** ${nameOf(moderator)}\n**Reason:** ${reason || "none"}`);
   return c;
@@ -82,7 +84,7 @@ async function escalate(bot, guild, member, count, moderator, reply) {
 }
 
 /** Lift a ban or softban and close its cases. */
-async function liftBan(bot, guild, user, moderator, reason = "") {
+export async function liftBan(bot, guild, user, moderator, reason = "") {
   const gid = String(guild.id);
   const uid = String(user.id);
   const soft = bot.stores.gate.unsoftban(gid, uid);
