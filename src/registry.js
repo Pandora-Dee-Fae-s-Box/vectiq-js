@@ -30,6 +30,6 @@ export const BUILTINS = [
   {"name": "music", "label": "Music", "group": "Fun", "help": "Plays music in voice channels: search or links, a queue, loops, filters, vote-skips and a DJ role", "default": false, "provides": "", "ported": false},
   {"name": "games", "label": "Mini games", "group": "Fun", "help": "WebXDC mini games refereed by the bot", "default": true, "provides": "", "ported": true},
   {"name": "webhooks", "label": "Webhooks", "group": "Integrations", "help": "Let outside tools (GitHub, Grafana...) post into channels, declared in YAML", "default": true, "provides": "", "ported": true},
-  {"name": "mcp", "label": "MCP server", "group": "Integrations", "help": "Lets Claude or any MCP client manage your communities: channels, roles, members, messages, modules and settings", "default": false, "provides": "", "ported": false},
+  {"name": "mcp", "label": "MCP server", "group": "Integrations", "help": "Lets Claude or any MCP client manage your communities: channels, roles, members, messages, modules and settings", "default": false, "provides": "", "ported": true},
   {"name": "dashboard", "label": "Web dashboard", "group": "Integrations", "help": "Manage everything from a browser", "default": false, "provides": "", "ported": false},
 ];
