@@ -9,6 +9,9 @@ vectiq-js is a one-to-one port of [Vectiq](https://github.com/lucky-edgelord/aio
 - Core bot: config.yaml over the shared defaults, dashboard/command overrides, SQLite with the same migrations,
   modules switched live (with slot swaps), folder plugins as ES modules, `help`, error replies.
 - Core commands: `about`, `ping`, `modules`, `module on|off|info|reload|scan`, `vectiq reload|stats`.
+- The marketplace: `module market [word]`, `module get <id>`, `module remove <id>`. JSON modules (commands,
+  autoresponders, timers, settings) run here, checked against the catalog's SHA-256 and stored in
+  `data/json-modules/` like the Python bot stores them.
 
 ## Modules
 
@@ -24,14 +27,14 @@ vectiq-js is a one-to-one port of [Vectiq](https://github.com/lucky-edgelord/aio
 | `securitycam` | Security cam | ⬜ not yet |
 | `welcome` | Welcome | ✅ ported |
 | `onboarding` | Onboarding | ⬜ not yet |
-| `roles` | Role menus | ⬜ not yet |
-| `tickets` | Tickets | ⬜ not yet |
+| `roles` | Role menus | ✅ ported |
+| `tickets` | Tickets | ✅ ported |
 | `events` | Event calendar | ⬜ not yet |
 | `notifications` | Stream & video alerts | ⬜ not yet |
 | `utility` | Utility | ✅ ported |
 | `leveling` | Leveling | ✅ ported |
 | `economy` | Economy | ✅ ported |
-| `giveaways` | Giveaways | ⬜ not yet |
+| `giveaways` | Giveaways | ✅ ported |
 | `music` | Music | ⬜ not yet |
 | `games` | Mini games | ⬜ not yet |
 | `webhooks` | Webhooks | ⬜ not yet |
@@ -40,7 +43,8 @@ vectiq-js is a one-to-one port of [Vectiq](https://github.com/lucky-edgelord/aio
 
 ## Not yet
 
-- JSON modules and the marketplace (`module market|get|remove`), plugin installs from npm.
+- Marketplace modules with code: their Python and WebAssembly builds run on the other two bots, so this bot
+  explains that instead of installing them. Plugin installs from npm.
 - Dashboard, setup wizard, MCP server, restore points, updates.
 - Rank and leaderboard image cards (text versions are sent).
 

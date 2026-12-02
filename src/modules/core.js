@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { embed } from "../utils/embeds.js";
 import { GROUPS } from "../registry.js";
 import { ConfigError } from "../config.js";
+import { Marketplace, MarketError, digest, notHere, runs } from "../jsonmods/market.js";
 
 const VERSION = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version;
 
@@ -11,7 +12,70 @@ function summary(r) {
     (r.problems.length ? ` On but not running: ${r.problems.join(", ")} (see \`modules\`).` : "");
 }
 
-const NOT_HERE = "❌ The marketplace and package installs aren't in vectiq-js yet. Folder plugins work: put one in `modules/<name>/index.js` and run `module scan`.";
+const NO_PACKAGES = "❌ Installing packages from chat isn't in vectiq-js. Put a plugin in `modules/<name>/index.js` and run `module scan`.";
+
+const market = (bot) => new Marketplace(bot.config.get("marketplace.repo", "lucky-edgelord/aio-marketplace"), bot.config.get("marketplace.branch", "main"), { get: bot.marketGet });
+
+/** module market [word] */
+async function browse(ctx, search) {
+  let cat;
+  try {
+    cat = await market(ctx.bot).catalog();
+  } catch (e) {
+    if (e instanceof MarketError) return ctx.send(`❌ ${e.message}`);
+    throw e;
+  }
+  const word = (search ?? "").toLowerCase().trim();
+  const found = cat.modules.filter((e) => !word || [e.id, e.name, e.summary, ...(e.tags ?? [])].join(" ").toLowerCase().includes(word));
+  if (!found.length) return ctx.send(word ? "No module matches." : "The marketplace is empty.");
+  const lines = found.slice(0, 15).map((e) => {
+    const have = ctx.bot.library.source(e.id);
+    const state = have && have.sha256 === e.sha256 ? " (installed)" : have ? " (update)" : "";
+    const r = e.runs ?? (e.kind === "code" ? ["python"] : []);
+    const where = e.kind === "code" ? (r.includes("python") && r.includes("wasm") ? " · Python and Rust bots" : r.includes("wasm") ? " · Rust bot" : " · Python bot") : "";
+    return `\`${e.id}\` **${e.name ?? e.id}**${state}${where}: ${e.summary ?? ""}`;
+  });
+  const more = found.length > 15 ? `\n…and ${found.length - 15} more.` : "";
+  await ctx.send({ embed: embed(`Marketplace: ${cat.repo ?? ctx.bot.config.get("marketplace.repo")}`, lines.join("\n") + more + "\n\nOwners: `module get <id>` adds one and switches it on.") });
+}
+
+/** module get <id> */
+async function get(ctx, id) {
+  const bot = ctx.bot;
+  const mid = String(id ?? "").toLowerCase();
+  const current = bot.module(mid);
+  if (current && !current.json) return ctx.send(`❌ There is already a module called ${mid} (${current.source}). Change the id to install this one.`);
+  let module, bytes, entry;
+  try {
+    [module, bytes, entry] = await market(bot).download(mid);
+  } catch (e) {
+    if (e instanceof MarketError) return ctx.send(`❌ ${e.message}`);
+    throw e;
+  }
+  const why = notHere(module);
+  if (why) return ctx.send(`❌ ${why}`);
+  const update = !!current;
+  const wasOn = update && bot.isOn(mid);
+  bot.library.save(module, bytes, { source: bot.config.get("marketplace.repo"), sha256: entry.sha256 ?? digest(bytes) });
+  bot.registerJson(module);
+  if (wasOn) await bot.reloadModule(mid);
+  else await bot.setModule(mid, true, String(ctx.author.id));
+  const problem = bot.problems[mid] ? ` It didn't start: ${bot.problems[mid]}` : "";
+  await ctx.send(`✅ ${update ? "Updated" : "Installed"} ${module.name} ${module.release ?? ""}`.trimEnd() + `${wasOn || !update ? " and switched it on" : ""}.${problem}`);
+}
+
+/** module remove <id> */
+async function remove(ctx, id) {
+  const bot = ctx.bot;
+  const m = bot.module(String(id ?? "").toLowerCase());
+  if (!m?.json) return ctx.send(`❌ ${id} wasn't added from the marketplace or a JSON file.`);
+  if (bot.isOn(m.name)) await bot.setModule(m.name, false, String(ctx.author.id));
+  bot.stores.overrides.clear(`modules.${m.name}`);
+  bot.library.remove(m.name);
+  bot.registry.splice(bot.registry.indexOf(m), 1);
+  await ctx.send(`🗑️ Removed ${m.label}.`);
+}
+export { runs };
 
 async function switchModule(ctx, name, on) {
   const bot = ctx.bot;
@@ -92,14 +156,14 @@ export default {
         }
         const broken = Object.entries(bot.pluginProblems).map(([w, why]) => `⚠️ ${w}: ${why}`);
         if (broken.length) parts.push("__Plugins that couldn't load__\n" + broken.slice(0, 8).join("\n"));
-        await ctx.send({ embed: embed("Modules", parts.join("\n\n") + "\n\nOwners: `module on|off|info|reload|scan <name>`") });
+        await ctx.send({ embed: embed("Modules", parts.join("\n\n") + "\n\nOwners: `module on|off|info|reload|scan <name>` · `module market|get|remove`") });
       },
     },
     {
       name: "module",
       help: "Switch, swap and reload modules.",
       owner: true,
-      run: (ctx) => ctx.send("`module on <name>` · `module off <name>` · `module info <name>` · `module reload <name>` · `module scan`"),
+      run: (ctx) => ctx.send("`module on <name>` · `module off <name>` · `module info <name>` · `module reload <name>` · `module scan` · `module market [word]` · `module get <id>` · `module remove <id>`"),
       subcommands: [
         { name: "on", help: "Switch a module on now. A module that does the same job is switched off (a swap).", args: ["name"], run: (ctx, n) => switchModule(ctx, n, true) },
         { name: "off", help: "Switch a module off now.", args: ["name"], run: (ctx, n) => switchModule(ctx, n, false) },
@@ -145,7 +209,10 @@ export default {
             await ctx.send("🧩 Found: " + found.map((n) => `**${ctx.bot.module(n).label}** \`${n}\``).join(", ") + ". Switch one on with `module on <name>`.");
           },
         },
-        ...["install", "uninstall", "market", "get", "remove"].map((name) => ({ name, help: "Not in vectiq-js yet.", args: ["what:rest?"], run: (ctx) => ctx.send(NOT_HERE) })),
+        { name: "market", help: "List modules in the marketplace (marketplace.repo), optionally matching a word.", args: ["search:rest?"], run: browse },
+        { name: "get", help: "Add (or update) a module from the marketplace.", args: ["id"], run: get },
+        { name: "remove", help: "Remove a module that was added from the marketplace.", args: ["id"], run: remove },
+        ...["install", "uninstall"].map((name) => ({ name, help: "Not in vectiq-js.", args: ["what:rest?"], run: (ctx) => ctx.send(NO_PACKAGES) })),
       ],
     },
   ],

@@ -246,6 +246,75 @@ export class ActivityStore {
   topChannels(gid, limit = 5) { return this.db.all("SELECT channel_id, SUM(messages) m FROM activity WHERE guild_id=? AND channel_id!='' GROUP BY channel_id ORDER BY m DESC LIMIT ?", [gid, limit]); }
 }
 
+
+export class RoleMenuStore {
+  constructor(db) { this.db = db; }
+  create(gid, channelId, messageId, title) {
+    const id = this.db.insert("INSERT INTO role_menus (guild_id,channel_id,message_id,title) VALUES (?,?,?,?)", [gid, channelId, messageId, title]);
+    return { id, guild_id: gid, channel_id: channelId, message_id: messageId, title };
+  }
+  addOption(menuId, emoji, roleId, label = "") {
+    this.db.execute("INSERT INTO role_menu_options (menu_id,emoji,role_id,label) VALUES (?,?,?,?)", [menuId, emoji, roleId, label]);
+  }
+  roleFor(messageId, emoji) {
+    return this.db.scalar("SELECT o.role_id FROM role_menu_options o JOIN role_menus m ON m.id=o.menu_id WHERE m.message_id=? AND o.emoji=?", [messageId, emoji], null);
+  }
+  menus(gid) { return this.db.all("SELECT * FROM role_menus WHERE guild_id=? ORDER BY id", [gid]); }
+  delete(gid, id) { return this.db.execute("DELETE FROM role_menus WHERE guild_id=? AND id=?", [gid, id]) > 0; }
+}
+
+const toGiveaway = (r) => (r ? { ...r, ended: !!r.ended } : null);
+export class GiveawayStore {
+  constructor(db) { this.db = db; }
+  create(gid, channelId, hostId, prize, winners, endsAt) {
+    const id = this.db.insert("INSERT INTO giveaways (guild_id,channel_id,host_id,prize,winners,ends_at) VALUES (?,?,?,?,?,?)", [gid, channelId, hostId, prize, winners, endsAt]);
+    return { id, guild_id: gid, channel_id: channelId, host_id: hostId, prize, winners, ends_at: endsAt, ended: false };
+  }
+  setMessage(id, messageId) { this.db.execute("UPDATE giveaways SET message_id=? WHERE id=?", [messageId, id]); }
+  get(id) { return toGiveaway(this.db.one("SELECT * FROM giveaways WHERE id=?", [id])); }
+  byMessage(messageId) { return toGiveaway(this.db.one("SELECT * FROM giveaways WHERE message_id=?", [messageId])); }
+  active(gid) { return this.db.all("SELECT * FROM giveaways WHERE guild_id=? AND ended=0 ORDER BY ends_at", [gid]).map(toGiveaway); }
+  due(at = now()) { return this.db.all("SELECT * FROM giveaways WHERE ended=0 AND ends_at<=?", [at]).map(toGiveaway); }
+  enter(id, uid) { return this.db.execute("INSERT OR IGNORE INTO giveaway_entries (giveaway_id,user_id) VALUES (?,?)", [id, uid]) > 0; }
+  leave(id, uid) { this.db.execute("DELETE FROM giveaway_entries WHERE giveaway_id=? AND user_id=?", [id, uid]); }
+  entries(id) { return this.db.all("SELECT user_id FROM giveaway_entries WHERE giveaway_id=? ORDER BY rowid", [id]).map((r) => r.user_id); }
+  /** Mark ended (once) and draw winners. [] if it was already ended or nobody entered. */
+  finish(id, rng = Math.random) {
+    const r = this.db.transaction((db) => {
+      const g = db.one("SELECT winners FROM giveaways WHERE id=? AND ended=0", [id]);
+      if (!g) return null;
+      db.execute("UPDATE giveaways SET ended=1 WHERE id=?", [id]);
+      return { winners: g.winners, pool: db.all("SELECT user_id FROM giveaway_entries WHERE giveaway_id=?", [id]).map((x) => x.user_id) };
+    });
+    if (!r) return [];
+    const pool = [...r.pool];
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    return pool.slice(0, Math.min(r.winners, pool.length));
+  }
+  cancel(id) { return this.db.execute("UPDATE giveaways SET ended=1 WHERE id=? AND ended=0", [id]) > 0; }
+}
+
+export class TicketStore {
+  constructor(db) { this.db = db; }
+  openCount(gid, uid) { return this.db.scalar("SELECT COUNT(*) FROM tickets WHERE guild_id=? AND user_id=? AND status='open'", [gid, uid], 0); }
+  create(gid, uid, subject) {
+    const t = now();
+    const id = this.db.insert("INSERT INTO tickets (guild_id,user_id,subject,created_at) VALUES (?,?,?,?)", [gid, uid, subject, t]);
+    return { id, guild_id: gid, channel_id: null, user_id: uid, subject, status: "open", claimed_by: null, created_at: t };
+  }
+  setChannel(id, channelId) { this.db.execute("UPDATE tickets SET channel_id=? WHERE id=?", [channelId, id]); }
+  get(id) { return this.db.one("SELECT * FROM tickets WHERE id=?", [id]); }
+  byChannel(channelId) { return this.db.one("SELECT * FROM tickets WHERE channel_id=?", [channelId]); }
+  claim(id, staff) { return this.db.execute("UPDATE tickets SET claimed_by=? WHERE id=? AND status='open' AND claimed_by IS NULL", [staff, id]) > 0; }
+  close(id, closer) { return this.db.execute("UPDATE tickets SET status='closed', closed_at=?, closed_by=? WHERE id=? AND status='open'", [now(), closer, id]) > 0; }
+  log(id, authorId, content) { this.db.execute("INSERT INTO ticket_messages (ticket_id,author_id,content,sent_at) VALUES (?,?,?,?)", [id, authorId, content, now()]); }
+  transcript(id) { return this.db.all("SELECT author_id, content, sent_at FROM ticket_messages WHERE ticket_id=? ORDER BY id", [id]); }
+  openTickets(gid) { return this.db.all("SELECT * FROM tickets WHERE guild_id=? AND status='open' ORDER BY id", [gid]); }
+}
+
 export class Stores {
   constructor(db) {
     this.settings = new SettingsStore(db);
@@ -255,5 +324,8 @@ export class Stores {
     this.economy = new EconomyStore(db);
     this.levels = new LevelStore(db);
     this.activity = new ActivityStore(db);
+    this.roleMenus = new RoleMenuStore(db);
+    this.giveaways = new GiveawayStore(db);
+    this.tickets = new TicketStore(db);
   }
 }
