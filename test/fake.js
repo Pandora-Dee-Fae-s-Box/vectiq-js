@@ -37,9 +37,28 @@ export function setup(configYaml = "") {
   client.users = { fetch: async (id) => ({ id, username: null }) };
   client.destroy = async () => {};
   const sent = [];
+  const messages = [];
   let n = 0;
   const reacts = [];
-  const makeChannel = (id, name) => ({ id, name, send: async (p) => (sent.push(p), { id: `msg${++n}`, react: async (e) => reacts.push(e), delete: async () => {} }), bulkDelete: async (k) => ({ size: k }), grantAccess: async () => {}, delete: async () => {} });
+  const makeChannel = (id, name) => {
+    const ch = {
+      id, name, isTextBased: () => true, messages: new Map(),
+      send: async (p) => {
+        sent.push(p);
+        const m = {
+          id: `msg${++n}`, channel: ch, guild: null, payload: p,
+          edit: async (q) => { m.payload = q; return m; },
+          react: async (e) => { reacts.push(e); return e; },
+          delete: async () => { ch.messages.delete(m.id); },
+        };
+        messages.push(m);
+        ch.messages.set(m.id, m);
+        return m;
+      },
+      bulkDelete: async (k) => ({ size: k }), grantAccess: async () => {}, delete: async () => {},
+    };
+    return ch;
+  };
   const channel = makeChannel("chan1", "general");
   const guild = {
     id: "guild1", name: "Test", ownerId: OWNER, memberCount: 3,
@@ -50,7 +69,12 @@ export function setup(configYaml = "") {
   };
   client.guilds.cache.set(guild.id, guild);
   const bot = new Vectiq(config, db, { client });
-  const people = { owner: member(guild, OWNER, "owner"), mod: member(guild, MOD, "mod", ["ModerateMembers", "KickMembers", "BanMembers"]), alice: member(guild, ALICE, "alice") };
+  channel.guild = guild;
+  guild.systemChannel = channel;
+  guild.fetch = async () => guild;
+  guild.invite = async () => ({});
+  const people = { owner: member(guild, OWNER, "owner"), mod: member(guild, MOD, "mod", ["ModerateMembers", "KickMembers", "BanMembers"]), alice: member(guild, ALICE, "alice"), bot: member(guild, "npub1bot", "vectiq", ["Administrator"]) };
+  guild.me = people.bot;
   /** Post a message as someone and return what the bot answered (text of each reply). */
   async function say(who, content) {
     const before = sent.length;
@@ -63,5 +87,5 @@ export function setup(configYaml = "") {
     const reaction = { emoji: { name: emoji, toString: () => emoji }, message: { id: messageId, guild, channel, guildId: guild.id } };
     await bot.dispatchEvent(added ? "messageReactionAdd" : "messageReactionRemove", reaction, people[who].user);
   }
-  return { bot, db, config, guild, channel, sent, people, say, react, reacts };
+  return { bot, db, config, guild, channel, sent, messages, people, say, react, reacts };
 }

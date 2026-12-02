@@ -1,7 +1,7 @@
 // Every SQL statement the bot runs lives here, one class per area, ported from the Python bot's stores/.
 // Same tables, same queries: a database made by one Vectiq works with the others.
 import { hamming } from "../imagecheck.js";
-import { createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
 const now = () => Math.floor(Date.now() / 1000);
 const DAY = 86400;
 
@@ -354,8 +354,10 @@ export class RoleMenuStore {
     return { id, guild_id: gid, channel_id: channelId, message_id: messageId, title };
   }
   addOption(menuId, emoji, roleId, label = "") {
-    this.db.execute("INSERT INTO role_menu_options (menu_id,emoji,role_id,label) VALUES (?,?,?,?)", [menuId, emoji, roleId, label]);
+    this.db.execute("INSERT INTO role_menu_options (menu_id,emoji,role_id,label) VALUES (?,?,?,?) ON CONFLICT(menu_id,emoji) DO UPDATE SET role_id=excluded.role_id, label=excluded.label", [menuId, emoji, roleId, label]);
   }
+  options(menuId) { return this.db.all("SELECT emoji, role_id, label FROM role_menu_options WHERE menu_id=? ORDER BY rowid", [menuId]); }
+  byMessage(messageId) { return this.db.one("SELECT * FROM role_menus WHERE message_id=?", [messageId]); }
   roleFor(messageId, emoji) {
     return this.db.scalar("SELECT o.role_id FROM role_menu_options o JOIN role_menus m ON m.id=o.menu_id WHERE m.message_id=? AND o.emoji=?", [messageId, emoji], null);
   }
@@ -472,6 +474,249 @@ export class GameStatsStore {
   leaderboard(gid, game, limit = 10) { return this.db.all("SELECT user_id, played, won, drawn, score FROM game_stats WHERE guild_id=? AND game=? ORDER BY won DESC, score DESC, user_id LIMIT ?", [gid, game, limit]); }
 }
 
+/** Where each new member is in onboarding (verify, rules, pick roles, tour). */
+export class OnboardingStore {
+  static STEPS = ["verified_at", "rules_at", "picked_at", "tutorial_at"];
+  constructor(db) { this.db = db; }
+  start(gid, uid) {
+    this.db.execute("INSERT OR REPLACE INTO onboarding (guild_id,user_id,started_at) VALUES (?,?,?)", [gid, uid, now()]);
+  }
+  /** Record a step (once). False if there is no onboarding in progress or it was already marked. */
+  mark(gid, uid, step) {
+    if (!OnboardingStore.STEPS.includes(step)) throw new RangeError(step);
+    return this.db.execute(`UPDATE onboarding SET ${step}=? WHERE guild_id=? AND user_id=? AND ${step} IS NULL AND completed_at IS NULL`, [now(), gid, uid]) > 0;
+  }
+  get(gid, uid) { return this.db.one("SELECT * FROM onboarding WHERE guild_id=? AND user_id=?", [gid, uid]); }
+  complete(gid, uid) {
+    return this.db.execute("UPDATE onboarding SET completed_at=? WHERE guild_id=? AND user_id=? AND completed_at IS NULL", [now(), gid, uid]) > 0;
+  }
+  counts(gid) {
+    const r = this.db.one("SELECT COUNT(*) n, COUNT(completed_at) done FROM onboarding WHERE guild_id=?", [gid]);
+    return { started: r.n, completed: r.done };
+  }
+}
+
+/** Scheduled events, RSVPs and which reminders went out (stores/events.py). */
+export const RSVP_STATUSES = ["going", "maybe", "no"];
+const EVENT_EDITABLE = new Set(["title", "description", "location", "image_path", "image_message_id", "footer_message_id", "starts_at", "ends_at", "tz", "repeat", "remind", "capacity", "role_id", "channel_id", "message_id", "status"]);
+const eventRow = (r) => {
+  if (!r) return null;
+  return { ...r, remind: JSON.parse(r.remind || "[]"), open: r.status === "scheduled" || r.status === "live" };
+};
+
+export class EventStore {
+  constructor(db) { this.db = db; }
+  create(gid, channelId, creatorId, title, startsAt, endsAt, { tz = "UTC", description = "", location = "", imagePath = "", repeat = "none", remind = [], capacity = 0, roleId = "" } = {}) {
+    const id = this.db.insert("INSERT INTO events (guild_id,channel_id,creator_id,title,description,location,image_path,starts_at,ends_at,tz,repeat,remind,capacity,role_id,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      [gid, channelId, creatorId, title, description, location, imagePath, Math.trunc(startsAt), Math.trunc(endsAt), tz, repeat, JSON.stringify([...new Set(remind)].sort((a, b) => b - a)), capacity, roleId, now()]);
+    return this.get(id);
+  }
+  get(id) { return eventRow(this.db.one("SELECT * FROM events WHERE id=?", [id])); }
+  byMessage(messageId) { return eventRow(this.db.one("SELECT * FROM events WHERE message_id=? OR footer_message_id=?", [messageId, messageId])); }
+  update(id, changes = {}) {
+    const bad = Object.keys(changes).filter((k) => !EVENT_EDITABLE.has(k));
+    if (bad.length) throw new RangeError(`can't change ${bad.sort().join(", ")}`);
+    const values = { ...changes };
+    if ("remind" in values) values.remind = JSON.stringify([...new Set(values.remind.map(Number))].sort((a, b) => b - a));
+    const cols = Object.keys(values);
+    if (cols.length) this.db.execute(`UPDATE events SET ${cols.map((k) => `${k}=?`).join(", ")} WHERE id=?`, [...cols.map((k) => values[k]), id]);
+    return this.get(id);
+  }
+  delete(id) { return this.db.execute("DELETE FROM events WHERE id=?", [id]) > 0; }
+  upcoming(gid, limit = 25) {
+    return this.db.all("SELECT * FROM events WHERE guild_id=? AND status IN ('scheduled','live') ORDER BY starts_at LIMIT ?", [gid, limit]).map(eventRow);
+  }
+  /** Events touching [start, end), plus every open repeating event (the caller expands those). */
+  between(gid, start, end) {
+    return this.db.all("SELECT * FROM events WHERE guild_id=? AND status!='cancelled' AND ((starts_at<? AND ends_at>=?) OR (repeat!='none' AND status IN ('scheduled','live') AND starts_at<?)) ORDER BY starts_at", [gid, end, start, end]).map(eventRow);
+  }
+  recent(gid, limit = 20) {
+    return this.db.all("SELECT * FROM events WHERE guild_id=? AND status IN ('ended','cancelled') ORDER BY starts_at DESC LIMIT ?", [gid, limit]).map(eventRow);
+  }
+  openEvents() { return this.db.all("SELECT * FROM events WHERE status IN ('scheduled','live') ORDER BY starts_at").map(eventRow); }
+  /** Set someone's answer (null clears it). Changing going -> going keeps their place in line. */
+  rsvp(id, uid, status) {
+    if (status === null || status === undefined) return void this.db.execute("DELETE FROM event_rsvps WHERE event_id=? AND user_id=?", [id, uid]);
+    if (!RSVP_STATUSES.includes(status)) throw new RangeError(`RSVP must be one of ${RSVP_STATUSES.join(", ")}`);
+    this.db.execute("INSERT INTO event_rsvps (event_id,user_id,status,at) VALUES (?,?,?,?) ON CONFLICT(event_id,user_id) DO UPDATE SET at=CASE WHEN status=excluded.status THEN at ELSE excluded.at END, status=excluded.status", [id, uid, status, Date.now() / 1000]);
+  }
+  attendees(event) {
+    const rows = this.db.all("SELECT user_id, status FROM event_rsvps WHERE event_id=? ORDER BY at, rowid", [event.id]);
+    const going = rows.filter((r) => r.status === "going").map((r) => r.user_id);
+    const cap = event.capacity || going.length;
+    const out = {
+      going: going.slice(0, cap), waitlist: going.slice(cap),
+      maybe: rows.filter((r) => r.status === "maybe").map((r) => r.user_id),
+      no: rows.filter((r) => r.status === "no").map((r) => r.user_id),
+      statusOf(uid) { return ["going", "waitlist", "maybe", "no"].find((k) => this[k].includes(uid)) ?? null; },
+    };
+    return out;
+  }
+  clearRsvps(id) { this.db.execute("DELETE FROM event_rsvps WHERE event_id=?", [id]); }
+  counts(eventIds) {
+    const out = {};
+    for (const id of eventIds) out[id] = { going: 0, maybe: 0, no: 0 };
+    if (!eventIds.length) return out;
+    const rows = this.db.all(`SELECT event_id, status, COUNT(*) AS n FROM event_rsvps WHERE event_id IN (${eventIds.map(() => "?").join(",")}) GROUP BY event_id, status`, eventIds);
+    for (const r of rows) out[r.event_id][r.status] = r.n;
+    return out;
+  }
+  /** True the first time only, so a reminder is never sent twice (even across restarts). */
+  markReminded(id, startsAt, minutes) {
+    return this.db.execute("INSERT OR IGNORE INTO event_reminders (event_id,starts_at,minutes) VALUES (?,?,?)", [id, startsAt, minutes]) > 0;
+  }
+}
+
+/** Stream and video alert feeds (stores/safety.py NotifyStore). */
+export class NotifyStore {
+  constructor(db) { this.db = db; }
+  add(gid, kind, source, channelId, message = "", role = "", byId = "") {
+    this.db.execute("INSERT OR REPLACE INTO notify_feeds (guild_id,kind,source,channel_id,message,role,by_id,at) VALUES (?,?,?,?,?,?,?,?)", [gid, kind, source, channelId, message, role, byId, now()]);
+    return this.db.scalar("SELECT id FROM notify_feeds WHERE guild_id=? AND kind=? AND source=? AND channel_id=?", [gid, kind, source, channelId]);
+  }
+  remove(gid, id) { return this.db.execute("DELETE FROM notify_feeds WHERE guild_id=? AND id=?", [gid, id]) > 0; }
+  feeds(gid = null) {
+    return gid === null ? this.db.all("SELECT * FROM notify_feeds ORDER BY id") : this.db.all("SELECT * FROM notify_feeds WHERE guild_id=? ORDER BY id", [gid]);
+  }
+  seen(feedKey) { return new Set(this.db.all("SELECT item_id FROM notify_seen WHERE feed_key=?", [feedKey]).map((r) => r.item_id)); }
+  mark(feedKey, itemIds) {
+    const t = now();
+    for (const i of itemIds) this.db.execute("INSERT OR IGNORE INTO notify_seen (feed_key,item_id,at) VALUES (?,?,?)", [feedKey, i, t]);
+  }
+  prune(days = 90) { this.db.execute("DELETE FROM notify_seen WHERE at < ?", [now() - days * DAY]); }
+}
+
+/** Web dashboard state (stores/dashboard.py): one-time sign-in codes, sessions, audit and access rules. */
+const sha256 = (s) => createHash("sha256").update(s).digest("hex");
+const SCRYPT = { N: 2 ** 15, r: 8, p: 1 };
+const USERNAME_RE = /^[A-Za-z0-9_.-]{3,32}$/;
+export const MIN_PASSWORD = 10;
+export class PasswordError extends Error {}
+export function checkNewPassword(password, username = "") {
+  if (password.length < MIN_PASSWORD) throw new PasswordError(`Use at least ${MIN_PASSWORD} characters.`);
+  if (password.length > 256) throw new PasswordError("That password is too long.");
+  if (username && password.toLowerCase() === username.toLowerCase()) throw new PasswordError("The password can't be the username.");
+}
+export function hashPassword(password) {
+  const salt = randomBytes(16);
+  const dk = scryptSync(password, salt, 32, { N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p, maxmem: 64 * 1024 * 1024 });
+  return `scrypt$${SCRYPT.N}$${SCRYPT.r}$${SCRYPT.p}$${salt.toString("hex")}$${dk.toString("hex")}`;
+}
+export function verifyPassword(password, stored) {
+  try {
+    const [kind, n, r, p, salt, want] = String(stored).split("$");
+    if (kind !== "scrypt") return false;
+    const dk = scryptSync(password, Buffer.from(salt, "hex"), want.length / 2, { N: Number(n), r: Number(r), p: Number(p), maxmem: 64 * 1024 * 1024 });
+    return timingSafeEqual(dk, Buffer.from(want, "hex"));
+  } catch {
+    return false;
+  }
+}
+let dummyHash = null;
+
+export class DashboardStore {
+  static MAX_ATTEMPTS = 5;
+  static LOCK_AFTER = 5;
+  static LOCK_SECONDS = 15 * 60;
+  constructor(db) { this.db = db; }
+  /** A 6-digit code and a one-time link token for npub. */
+  newLogin(npub, ttl) {
+    const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+    const link = randomBytes(32).toString("base64url");
+    const t = now();
+    this.db.execute("DELETE FROM dash_logins WHERE expires_at<? OR (npub=? AND used=0)", [t, npub]);
+    this.db.insert("INSERT INTO dash_logins (npub,code_hash,link_hash,expires_at) VALUES (?,?,?,?)", [npub, sha256(`${npub}:${code}`), sha256(link), t + ttl]);
+    return [code, link];
+  }
+  recentLogins(npub, window) { return this.db.scalar("SELECT COUNT(*) FROM dash_logins WHERE npub=? AND expires_at>?", [npub, now() - window], 0); }
+  redeemCode(npub, code) {
+    const t = now();
+    const r = this.db.one("SELECT id, code_hash, attempts FROM dash_logins WHERE npub=? AND used=0 AND expires_at>=? ORDER BY id DESC LIMIT 1", [npub, t]);
+    if (!r || r.attempts >= DashboardStore.MAX_ATTEMPTS) return false;
+    const want = Buffer.from(r.code_hash), got = Buffer.from(sha256(`${npub}:${String(code).trim()}`));
+    if (want.length === got.length && timingSafeEqual(want, got)) {
+      this.db.execute("UPDATE dash_logins SET used=1 WHERE id=?", [r.id]);
+      return true;
+    }
+    this.db.execute("UPDATE dash_logins SET attempts=attempts+1 WHERE id=?", [r.id]);
+    return false;
+  }
+  /** Use a one-time link. Returns the npub it was made for, or null. */
+  redeemLink(link) {
+    const r = this.db.one("SELECT id, npub FROM dash_logins WHERE link_hash=? AND used=0 AND expires_at>=?", [sha256(String(link)), now()]);
+    if (!r) return null;
+    this.db.execute("UPDATE dash_logins SET used=1 WHERE id=?", [r.id]);
+    return r.npub;
+  }
+  newSession(npub, ttl, userAgent = "") {
+    const token = randomBytes(32).toString("base64url");
+    const t = now();
+    this.db.execute("DELETE FROM dash_sessions WHERE expires_at<?", [t]);
+    this.db.execute("INSERT INTO dash_sessions (token_hash,npub,created_at,expires_at,last_seen,user_agent) VALUES (?,?,?,?,?,?)", [sha256(token), npub, t, t + ttl, t, String(userAgent).slice(0, 200)]);
+    return token;
+  }
+  session(token) {
+    if (!token) return null;
+    const t = now();
+    const r = this.db.one("SELECT npub, created_at, expires_at, last_seen FROM dash_sessions WHERE token_hash=? AND expires_at>=?", [sha256(String(token)), t]);
+    if (!r) return null;
+    if (t - r.last_seen > 60) this.db.execute("UPDATE dash_sessions SET last_seen=? WHERE token_hash=?", [t, sha256(String(token))]);
+    return { npub: r.npub, createdAt: r.created_at, expiresAt: r.expires_at };
+  }
+  endSession(token) { this.db.execute("DELETE FROM dash_sessions WHERE token_hash=?", [sha256(String(token))]); }
+  endAllSessions(npub) { return this.db.execute("DELETE FROM dash_sessions WHERE npub=?", [npub]); }
+  users() { return this.db.all("SELECT username, npub, created_at, updated_at, created_by, last_login, locked_until FROM dash_users ORDER BY username"); }
+  user(username) { return this.db.one("SELECT * FROM dash_users WHERE username=?", [username]); }
+  usersFor(npub) { return this.db.all("SELECT username FROM dash_users WHERE npub=? ORDER BY username", [npub]); }
+  createUser(username, npub, password, createdBy = "") {
+    if (!USERNAME_RE.test(username)) throw new PasswordError("Usernames are 3–32 letters, numbers, dots, dashes or underscores.");
+    checkNewPassword(password, username);
+    if (this.user(username)) throw new PasswordError("That username is taken.");
+    const t = now();
+    this.db.execute("INSERT INTO dash_users (username,npub,pw_hash,created_at,updated_at,created_by) VALUES (?,?,?,?,?,?)", [username, npub, hashPassword(password), t, t, createdBy]);
+  }
+  setPassword(username, password) {
+    checkNewPassword(password, username);
+    this.db.execute("UPDATE dash_users SET pw_hash=?, updated_at=?, failed=0, locked_until=0 WHERE username=?", [hashPassword(password), now(), username]);
+  }
+  deleteUser(username) { return this.db.execute("DELETE FROM dash_users WHERE username=?", [username]) > 0; }
+  /** [npub, ""] on success or [null, reason]. Locks the account after repeated failures. */
+  checkLogin(username, password) {
+    const row = this.user(username);
+    const t = now();
+    if (!row) {
+      dummyHash ??= hashPassword(randomBytes(12).toString("base64url"));
+      verifyPassword(password, dummyHash);
+      return [null, "Wrong username or password."];
+    }
+    if (row.locked_until > t) return [null, `Too many wrong passwords. Try again in ${Math.max(1, Math.floor((row.locked_until - t) / 60))} min.`];
+    if (!verifyPassword(password, row.pw_hash)) {
+      const failed = row.failed + 1;
+      const locked = failed >= DashboardStore.LOCK_AFTER ? t + DashboardStore.LOCK_SECONDS : 0;
+      this.db.execute("UPDATE dash_users SET failed=?, locked_until=? WHERE username=?", [locked ? 0 : failed, locked, row.username]);
+      return [null, "Wrong username or password."];
+    }
+    this.db.execute("UPDATE dash_users SET failed=0, locked_until=0, last_login=? WHERE username=?", [t, row.username]);
+    return [row.npub, ""];
+  }
+  audit(npub, action, detail = "", gid = "") {
+    this.db.insert("INSERT INTO dash_audit (at,npub,guild_id,action,detail) VALUES (?,?,?,?,?)", [now(), npub, gid, action, String(detail).slice(0, 500)]);
+  }
+  auditLog(gid = null, limit = 100, offset = 0) {
+    return gid === null ? this.db.all("SELECT * FROM dash_audit ORDER BY id DESC LIMIT ? OFFSET ?", [limit, offset]) : this.db.all("SELECT * FROM dash_audit WHERE guild_id IN (?, '') ORDER BY id DESC LIMIT ? OFFSET ?", [gid, limit, offset]);
+  }
+  auditCount(gid) { return this.db.scalar("SELECT COUNT(*) FROM dash_audit WHERE guild_id IN (?, '')", [gid], 0); }
+  accessRules() { return Object.fromEntries(this.db.all("SELECT guild_id, rules FROM dash_access").map((r) => [r.guild_id, JSON.parse(r.rules)])); }
+  setAccessRules(gid, rules, npub) {
+    this.db.execute("INSERT INTO dash_access (guild_id,rules,updated_by,updated_at) VALUES (?,?,?,?) ON CONFLICT(guild_id) DO UPDATE SET rules=excluded.rules, updated_by=excluded.updated_by, updated_at=excluded.updated_at", [gid, JSON.stringify(rules), npub, now()]);
+  }
+  overrides() { return Object.fromEntries(this.db.all("SELECT path, value FROM config_overrides ORDER BY path").map((r) => [r.path, JSON.parse(r.value)])); }
+  setOverride(path, value, npub) {
+    this.db.execute("INSERT INTO config_overrides (path,value,updated_by,updated_at) VALUES (?,?,?,?) ON CONFLICT(path) DO UPDATE SET value=excluded.value, updated_by=excluded.updated_by, updated_at=excluded.updated_at", [path, JSON.stringify(value), npub, now()]);
+  }
+  clearOverride(path) { return this.db.execute("DELETE FROM config_overrides WHERE path=?", [path]) > 0; }
+}
+
 export class Stores {
   constructor(db) {
     this.settings = new SettingsStore(db);
@@ -488,5 +733,9 @@ export class Stores {
     this.imageBlocks = new ImageBlockStore(db);
     this.games = new GameStatsStore(db);
     this.verification = new VerificationStore(db);
+    this.onboarding = new OnboardingStore(db);
+    this.events = new EventStore(db);
+    this.notify = new NotifyStore(db);
+    this.dashboard = new DashboardStore(db);
   }
 }
