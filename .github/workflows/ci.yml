@@ -11,5 +11,23 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: npm ci
-      - run: npm test
+      - name: test
+        shell: bash
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee /tmp/test.log
+      - name: report test failures
+        if: failure()
+        shell: bash
+        run: |
+          if [ -f /tmp/test.log ]; then
+            block=$(grep -A 30 '^not ok' /tmp/test.log | head -120 | tr '\n' ' ')
+            echo "::error title=test failure::${block:0:6000}"
+            {
+              echo "### Failing tests"
+              echo '```'
+              grep -A 30 '^not ok' /tmp/test.log | head -200
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
       - run: node src/index.js --check --config config.example.yaml
