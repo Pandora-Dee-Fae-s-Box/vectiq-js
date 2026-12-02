@@ -1,0 +1,259 @@
+// Every SQL statement the bot runs lives here, one class per area, ported from the Python bot's stores/.
+// Same tables, same queries: a database made by one Vectiq works with the others.
+const now = () => Math.floor(Date.now() / 1000);
+const DAY = 86400;
+
+export class InsufficientFunds extends Error {
+  constructor(needed, have) {
+    super(`needs ${needed}, has ${have}`);
+    this.needed = needed;
+    this.have = have;
+  }
+}
+export class NotFound extends Error {}
+export class SoldOut extends Error {}
+
+/** Per-community key/value settings (guild_settings), JSON-encoded. */
+export class SettingsStore {
+  constructor(db) { this.db = db; }
+  get(gid, key, fallback = null) {
+    const r = this.db.one("SELECT value FROM guild_settings WHERE guild_id=? AND key=?", [gid, key]);
+    return r ? JSON.parse(r.value) : fallback;
+  }
+  set(gid, key, value) {
+    this.db.execute("INSERT INTO guild_settings (guild_id,key,value) VALUES (?,?,?) ON CONFLICT(guild_id,key) DO UPDATE SET value=excluded.value", [gid, key, JSON.stringify(value)]);
+  }
+  unset(gid, key) { this.db.execute("DELETE FROM guild_settings WHERE guild_id=? AND key=?", [gid, key]); }
+  all(gid) {
+    return Object.fromEntries(this.db.all("SELECT key, value FROM guild_settings WHERE guild_id=? ORDER BY key", [gid]).map((r) => [r.key, JSON.parse(r.value)]));
+  }
+}
+
+/** Dashboard and command changes to config.yaml (config_overrides). */
+export class OverrideStore {
+  constructor(db) { this.db = db; }
+  all() { return Object.fromEntries(this.db.all("SELECT path, value FROM config_overrides").map((r) => [r.path, JSON.parse(r.value)])); }
+  set(path, value, by) {
+    this.db.execute("INSERT INTO config_overrides (path,value,updated_by,updated_at) VALUES (?,?,?,?) ON CONFLICT(path) DO UPDATE SET value=excluded.value, updated_by=excluded.updated_by, updated_at=excluded.updated_at", [path, JSON.stringify(value), by, now()]);
+  }
+  clear(path) { return this.db.execute("DELETE FROM config_overrides WHERE path=?", [path]) > 0; }
+}
+
+const toCase = (r) => ({ ...r, active: !!r.active });
+
+export class ModerationStore {
+  constructor(db) { this.db = db; }
+  add(gid, uid, moderator, action, reason = "", { expiresAt = null } = {}) {
+    const t = now();
+    const id = this.db.insert("INSERT INTO mod_cases (guild_id,user_id,moderator,action,reason,created_at,expires_at) VALUES (?,?,?,?,?,?,?)", [gid, uid, moderator, action, reason, t, expiresAt]);
+    return { id, guild_id: gid, user_id: uid, moderator, action, reason, created_at: t, expires_at: expiresAt, active: true };
+  }
+  get(gid, id) {
+    const r = this.db.one("SELECT * FROM mod_cases WHERE guild_id=? AND id=?", [gid, id]);
+    return r ? toCase(r) : null;
+  }
+  forUser(gid, uid, { action = null, activeOnly = false } = {}) {
+    let sql = "SELECT * FROM mod_cases WHERE guild_id=? AND user_id=?";
+    const args = [gid, uid];
+    if (action) { sql += " AND action=?"; args.push(action); }
+    if (activeOnly) sql += " AND active=1";
+    return this.db.all(sql + " ORDER BY id DESC", args).map(toCase);
+  }
+  warnings(gid, uid) { return this.forUser(gid, uid, { action: "warn", activeOnly: true }); }
+  deactivate(gid, id) { return this.db.execute("UPDATE mod_cases SET active=0 WHERE guild_id=? AND id=? AND active=1", [gid, id]) > 0; }
+  clearWarnings(gid, uid) { return this.db.execute("UPDATE mod_cases SET active=0 WHERE guild_id=? AND user_id=? AND action='warn' AND active=1", [gid, uid]); }
+  dueExpiries(at = now()) { return this.db.all("SELECT * FROM mod_cases WHERE active=1 AND expires_at IS NOT NULL AND expires_at<=?", [at]).map(toCase); }
+  recent(gid, limit = 10) { return this.db.all("SELECT * FROM mod_cases WHERE guild_id=? ORDER BY id DESC LIMIT ?", [gid, limit]).map(toCase); }
+}
+
+/** Softbans: kicked again whenever they come back (stores/gate.py). */
+export class GateStore {
+  constructor(db) { this.db = db; }
+  softban(gid, uid, reason = "", by = "") {
+    this.db.execute("INSERT INTO softbans (guild_id,user_id,reason,by_id,kicks,banned_at) VALUES (?,?,?,?,0,?) ON CONFLICT(guild_id,user_id) DO UPDATE SET reason=excluded.reason, by_id=excluded.by_id", [gid, uid, reason, by, now()]);
+  }
+  isSoftbanned(gid, uid) { return !!this.db.one("SELECT 1 FROM softbans WHERE guild_id=? AND user_id=?", [gid, uid]); }
+  addKick(gid, uid) {
+    this.db.execute("UPDATE softbans SET kicks=kicks+1 WHERE guild_id=? AND user_id=?", [gid, uid]);
+    return this.db.scalar("SELECT kicks FROM softbans WHERE guild_id=? AND user_id=?", [gid, uid], 0);
+  }
+  unsoftban(gid, uid) { return this.db.execute("DELETE FROM softbans WHERE guild_id=? AND user_id=?", [gid, uid]) > 0; }
+}
+
+const ensureWallet = (db, gid, uid, start) => db.execute("INSERT OR IGNORE INTO wallets (guild_id,user_id,balance) VALUES (?,?,?)", [gid, uid, start]);
+const logTx = (db, gid, uid, amount, reason, at = now()) => db.execute("INSERT INTO transactions (guild_id,user_id,amount,reason,created_at) VALUES (?,?,?,?,?)", [gid, uid, amount, reason, at]);
+
+export class EconomyStore {
+  constructor(db) { this.db = db; }
+  wallet(gid, uid, { start = 0 } = {}) {
+    ensureWallet(this.db, gid, uid, start);
+    const r = this.db.one("SELECT balance, bank, daily_streak FROM wallets WHERE guild_id=? AND user_id=?", [gid, uid]);
+    return { userId: uid, balance: r.balance, bank: r.bank, dailyStreak: r.daily_streak, total: r.balance + r.bank };
+  }
+  /** Add (or remove, if negative). Throws InsufficientFunds rather than going below 0. Returns the new cash. */
+  adjust(gid, uid, amount, reason, { start = 0 } = {}) {
+    return this.db.transaction((db) => {
+      ensureWallet(db, gid, uid, start);
+      const have = db.scalar("SELECT balance FROM wallets WHERE guild_id=? AND user_id=?", [gid, uid], 0);
+      if (have + amount < 0) throw new InsufficientFunds(-amount, have);
+      db.execute("UPDATE wallets SET balance=balance+? WHERE guild_id=? AND user_id=?", [amount, gid, uid]);
+      logTx(db, gid, uid, amount, reason);
+      return have + amount;
+    });
+  }
+  transfer(gid, sender, receiver, amount, { start = 0 } = {}) {
+    if (amount <= 0 || sender === receiver) throw new RangeError("amount must be positive and the receiver someone else");
+    this.db.transaction((db) => {
+      for (const u of [sender, receiver]) ensureWallet(db, gid, u, start);
+      const have = db.scalar("SELECT balance FROM wallets WHERE guild_id=? AND user_id=?", [gid, sender], 0);
+      if (have < amount) throw new InsufficientFunds(amount, have);
+      db.execute("UPDATE wallets SET balance=balance-? WHERE guild_id=? AND user_id=?", [amount, gid, sender]);
+      db.execute("UPDATE wallets SET balance=balance+? WHERE guild_id=? AND user_id=?", [amount, gid, receiver]);
+      const t = now();
+      logTx(db, gid, sender, -amount, `pay ${receiver}`, t);
+      logTx(db, gid, receiver, amount, `pay from ${sender}`, t);
+    });
+  }
+  deposit(gid, uid, amount) { this.#move(gid, uid, amount, true); }
+  withdraw(gid, uid, amount) { this.#move(gid, uid, amount, false); }
+  #move(gid, uid, amount, toBank) {
+    if (amount <= 0) throw new RangeError("amount must be positive");
+    const [src, dst] = toBank ? ["balance", "bank"] : ["bank", "balance"];
+    this.db.transaction((db) => {
+      const have = db.scalar(`SELECT ${src} FROM wallets WHERE guild_id=? AND user_id=?`, [gid, uid], 0);
+      if (have < amount) throw new InsufficientFunds(amount, have);
+      db.execute(`UPDATE wallets SET ${src}=${src}-?, ${dst}=${dst}+? WHERE guild_id=? AND user_id=?`, [amount, amount, gid, uid]);
+    });
+  }
+  leaderboard(gid, limit = 10) {
+    return this.db.all("SELECT user_id, balance, bank FROM wallets WHERE guild_id=? ORDER BY balance+bank DESC, user_id LIMIT ?", [gid, limit]).map((r) => ({ userId: r.user_id, total: r.balance + r.bank }));
+  }
+  history(gid, uid, limit = 10) {
+    return this.db.all("SELECT amount, reason, created_at FROM transactions WHERE guild_id=? AND user_id=? ORDER BY id DESC LIMIT ?", [gid, uid, limit]);
+  }
+  /** [paid, streak], or [null, secondsToWait] when too early. */
+  claimDaily(gid, uid, { amount, bonus, cap, start = 0, at = now() }) {
+    return this.db.transaction((db) => {
+      ensureWallet(db, gid, uid, start);
+      const r = db.one("SELECT daily_at, daily_streak FROM wallets WHERE guild_id=? AND user_id=?", [gid, uid]);
+      const since = at - r.daily_at;
+      if (r.daily_at && since < DAY) return [null, DAY - since];
+      const streak = r.daily_at && since < 2 * DAY ? r.daily_streak + 1 : 1;
+      const paid = amount + bonus * Math.min(streak - 1, cap);
+      db.execute("UPDATE wallets SET balance=balance+?, daily_at=?, daily_streak=? WHERE guild_id=? AND user_id=?", [paid, at, streak, gid, uid]);
+      logTx(db, gid, uid, paid, "daily", at);
+      return [paid, streak];
+    });
+  }
+  /** [paid, 0], or [null, secondsToWait] while on cooldown. */
+  claimWork(gid, uid, { low, high, cooldown, start = 0, at = now(), rng = Math.random }) {
+    return this.db.transaction((db) => {
+      ensureWallet(db, gid, uid, start);
+      const last = db.scalar("SELECT work_at FROM wallets WHERE guild_id=? AND user_id=?", [gid, uid], 0);
+      if (last && at - last < cooldown) return [null, cooldown - (at - last)];
+      const paid = low + Math.floor(rng() * (high - low + 1));
+      db.execute("UPDATE wallets SET balance=balance+?, work_at=? WHERE guild_id=? AND user_id=?", [paid, at, gid, uid]);
+      logTx(db, gid, uid, paid, "work", at);
+      return [paid, 0];
+    });
+  }
+  addItem(gid, name, price, description = "", roleId = null, stock = null) {
+    const id = this.db.insert("INSERT INTO shop_items (guild_id,name,price,description,role_id,stock) VALUES (?,?,?,?,?,?)", [gid, name, price, description, roleId, stock]);
+    return { id, name, price, description, role_id: roleId, stock };
+  }
+  removeItem(gid, name) { return this.db.execute("DELETE FROM shop_items WHERE guild_id=? AND name=? COLLATE NOCASE", [gid, name]) > 0; }
+  shop(gid) { return this.db.all("SELECT * FROM shop_items WHERE guild_id=? ORDER BY price, name", [gid]); }
+  /** Charge, take stock and add to the inventory, atomically. */
+  buy(gid, uid, name, { start = 0 } = {}) {
+    return this.db.transaction((db) => {
+      const item = db.one("SELECT * FROM shop_items WHERE guild_id=? AND name=? COLLATE NOCASE", [gid, name]);
+      if (!item) throw new NotFound(name);
+      if (item.stock !== null && item.stock <= 0) throw new SoldOut("out of stock");
+      ensureWallet(db, gid, uid, start);
+      const have = db.scalar("SELECT balance FROM wallets WHERE guild_id=? AND user_id=?", [gid, uid], 0);
+      if (have < item.price) throw new InsufficientFunds(item.price, have);
+      db.execute("UPDATE wallets SET balance=balance-? WHERE guild_id=? AND user_id=?", [item.price, gid, uid]);
+      if (item.stock !== null) db.execute("UPDATE shop_items SET stock=stock-1 WHERE id=?", [item.id]);
+      db.execute("INSERT INTO inventory (guild_id,user_id,item_id) VALUES (?,?,?) ON CONFLICT(guild_id,user_id,item_id) DO UPDATE SET quantity=quantity+1", [gid, uid, item.id]);
+      logTx(db, gid, uid, -item.price, `bought ${item.name}`);
+      return item;
+    });
+  }
+  inventory(gid, uid) {
+    return this.db.all("SELECT s.name, i.quantity FROM inventory i JOIN shop_items s ON s.id=i.item_id WHERE i.guild_id=? AND i.user_id=? ORDER BY s.name", [gid, uid]);
+  }
+}
+
+export const xpForLevel = (level) => { let t = 0; for (let n = 0; n < level; n++) t += 5 * n * n + 50 * n + 100; return t; };
+export const levelForXp = (xp) => { let l = 0; while (xp >= xpForLevel(l + 1)) l++; return l; };
+export function rank(userId, xp, level, messages, position = 0) {
+  return { userId, xp, level, messages, position, intoLevel: xp - xpForLevel(level), levelSpan: xpForLevel(level + 1) - xpForLevel(level) };
+}
+
+export class LevelStore {
+  constructor(db) { this.db = db; }
+  /** [rank, leveledUp], or null while on cooldown. */
+  award(gid, uid, { xpMin, xpMax, cooldown, at = Date.now() / 1000, rng = Math.random }) {
+    const amount = xpMin + Math.floor(rng() * (xpMax - xpMin + 1));
+    return this.db.transaction((db) => {
+      let row = db.one("SELECT xp, level, messages, last_xp_at FROM levels WHERE guild_id=? AND user_id=?", [gid, uid]);
+      if (!row) {
+        db.execute("INSERT INTO levels (guild_id,user_id) VALUES (?,?)", [gid, uid]);
+        row = { xp: 0, level: 0, messages: 0, last_xp_at: 0 };
+      }
+      if (at - row.last_xp_at < cooldown) {
+        db.execute("UPDATE levels SET messages=messages+1 WHERE guild_id=? AND user_id=?", [gid, uid]);
+        return null;
+      }
+      const xp = row.xp + amount;
+      const level = levelForXp(xp);
+      db.execute("UPDATE levels SET xp=?, level=?, messages=messages+1, last_xp_at=? WHERE guild_id=? AND user_id=?", [xp, level, at, gid, uid]);
+      return [rank(uid, xp, level, row.messages + 1), level > row.level];
+    });
+  }
+  addXp(gid, uid, amount) {
+    this.db.transaction((db) => {
+      db.execute("INSERT OR IGNORE INTO levels (guild_id,user_id) VALUES (?,?)", [gid, uid]);
+      const xp = Math.max(0, db.scalar("SELECT xp FROM levels WHERE guild_id=? AND user_id=?", [gid, uid], 0) + amount);
+      db.execute("UPDATE levels SET xp=?, level=? WHERE guild_id=? AND user_id=?", [xp, levelForXp(xp), gid, uid]);
+    });
+    return this.rank(gid, uid);
+  }
+  rank(gid, uid) {
+    const r = this.db.one("SELECT xp, level, messages FROM levels WHERE guild_id=? AND user_id=?", [gid, uid]) ?? { xp: 0, level: 0, messages: 0 };
+    const ahead = this.db.scalar("SELECT COUNT(*) FROM levels WHERE guild_id=? AND xp>?", [gid, r.xp], 0);
+    return rank(uid, r.xp, r.level, r.messages, ahead + 1);
+  }
+  leaderboard(gid, limit = 10, offset = 0) {
+    return this.db.all("SELECT user_id, xp, level, messages FROM levels WHERE guild_id=? ORDER BY xp DESC, user_id LIMIT ? OFFSET ?", [gid, limit, offset]).map((r, i) => rank(r.user_id, r.xp, r.level, r.messages, offset + i + 1));
+  }
+  count(gid) { return this.db.scalar("SELECT COUNT(*) FROM levels WHERE guild_id=?", [gid], 0); }
+  reset(gid, uid) { this.db.execute("DELETE FROM levels WHERE guild_id=? AND user_id=?", [gid, uid]); }
+  setReward(gid, level, roleId) {
+    this.db.execute("INSERT INTO level_rewards (guild_id,level,role_id) VALUES (?,?,?) ON CONFLICT(guild_id,level) DO UPDATE SET role_id=excluded.role_id", [gid, level, roleId]);
+  }
+  removeReward(gid, level) { return this.db.execute("DELETE FROM level_rewards WHERE guild_id=? AND level=?", [gid, level]) > 0; }
+  rewards(gid) { return new Map(this.db.all("SELECT level, role_id FROM level_rewards WHERE guild_id=? ORDER BY level", [gid]).map((r) => [r.level, r.role_id])); }
+}
+
+export class ActivityStore {
+  constructor(db) { this.db = db; }
+  static today(at = Date.now()) { return new Date(at).toISOString().slice(0, 10); }
+  bump(gid, channelId, { messages = 0, joins = 0, leaves = 0, day = null } = {}) {
+    this.db.execute("INSERT INTO activity (guild_id,day,channel_id,messages,joins,leaves) VALUES (?,?,?,?,?,?) ON CONFLICT(guild_id,day,channel_id) DO UPDATE SET messages=messages+excluded.messages, joins=joins+excluded.joins, leaves=leaves+excluded.leaves", [gid, day ?? ActivityStore.today(), channelId, messages, joins, leaves]);
+  }
+  daily(gid, days = 7) { return this.db.all("SELECT day, SUM(messages) m, SUM(joins) j, SUM(leaves) l FROM activity WHERE guild_id=? GROUP BY day ORDER BY day DESC LIMIT ?", [gid, days]); }
+  topChannels(gid, limit = 5) { return this.db.all("SELECT channel_id, SUM(messages) m FROM activity WHERE guild_id=? AND channel_id!='' GROUP BY channel_id ORDER BY m DESC LIMIT ?", [gid, limit]); }
+}
+
+export class Stores {
+  constructor(db) {
+    this.settings = new SettingsStore(db);
+    this.overrides = new OverrideStore(db);
+    this.moderation = new ModerationStore(db);
+    this.gate = new GateStore(db);
+    this.economy = new EconomyStore(db);
+    this.levels = new LevelStore(db);
+    this.activity = new ActivityStore(db);
+  }
+}
