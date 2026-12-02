@@ -1,0 +1,20 @@
+{
+  "name": "vectiq",
+  "version": "0.1.0",
+  "description": "Community management bot for Vector, in JavaScript: a one-to-one port of Vectiq (Python) and vectiq-rs (Rust)",
+  "license": "MIT",
+  "type": "module",
+  "main": "src/index.js",
+  "bin": { "vectiq": "src/index.js" },
+  "engines": { "node": ">=22.5" },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "vector-sdk-js": "^0.1.0",
+    "yaml": "^2.6.0"
+  },
+  "repository": { "type": "git", "url": "https://github.com/lucky-edgelord/vectiq-js" },
+  "keywords": ["vector", "nostr", "bot", "community", "moderation"]
+}
