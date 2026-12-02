@@ -61,7 +61,7 @@ function canActOn(ctx, target) {
 }
 
 /** Apply moderation.warn_action when a member reaches the warning threshold. */
-async function escalate(bot, guild, member, count, moderator, reply) {
+export async function escalate(bot, guild, member, count, moderator, reply) {
   const limit = bot.config.get("moderation.warn_threshold", 3);
   const action = bot.config.get("moderation.warn_action", "none");
   if (action === "none" || count < limit || count % limit) return;
