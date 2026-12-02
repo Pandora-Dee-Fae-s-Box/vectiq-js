@@ -113,7 +113,7 @@ command), `restorepoints` and `updates`.
   `daily_amount`, `daily_streak_bonus`, `daily_streak_cap`, `work_min`, `work_max`, `work_cooldown_minutes`,
   `start_balance`, `message_reward`.
 - **Giveaways** (`giveaways`, `giveaways:`): `!giveaway start|end|reroll|list`. `max_winners`, `min_minutes`.
-- **Mini games** (`games`, `games:`): `!play connect4|tictactoe|slots|trivia`, `!game`, `!games`, `!triviastats`.
+- **Mini games** (`games`, `games:`): `!game connect4|tictactoe|slots|trivia`, `!games`, `!gamestats`, `!gameboard`.
   `allow_unverified`, `join_when`, `winner_coins`, `draw_coins`, `trivia_coins_per_point`, `slots_max_bet`,
   `idle_timeout_seconds`.
 - **Music** (`music`, `music:`): `!play`, `!playnext`, `!search`, `!join`, `!leave`, `!pause`, `!resume`, `!skip`,
