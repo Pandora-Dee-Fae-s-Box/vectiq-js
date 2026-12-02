@@ -7,6 +7,8 @@ export const BUILTINS = [
   { "name": "core", "label": "Core", "group": "Community", "help": "Bot-level commands: about, ping, modules", "default": true, "provides": "", "ported": true, "always": true },
   // Always on, like CORE_COGS in the Python bot.
   { "name": "limits", "label": "Limits", "group": "Community", "help": "Who may use which commands", "default": true, "provides": "", "ported": true, "always": true },
+  { "name": "restorepoints", "label": "Restore points", "group": "Community", "help": "Scheduled restore points and rollback", "default": true, "provides": "", "ported": true, "always": true },
+  { "name": "updates", "label": "Updates", "group": "Community", "help": "Update check and one-click updater", "default": true, "provides": "", "ported": true, "always": true },
   {"name": "moderation", "label": "Moderation", "group": "Safety", "help": "Warnings, timeouts, kicks, bans, softbans, purge, lock and slowmode", "default": true, "provides": "", "ported": true},
   {"name": "appeals", "label": "Ban appeals", "group": "Safety", "help": "Banned people appeal by DM; moderators vote on it in a staff channel and a majority lifts the ban", "default": true, "provides": "", "ported": true},
   {"name": "linksafety", "label": "Link safety", "group": "Safety", "help": "Checks links against big blocklists (oisd.nl) and removes scam, malware and adult sites", "default": false, "provides": "", "ported": false},
