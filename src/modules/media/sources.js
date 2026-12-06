@@ -1,6 +1,6 @@
-// music/sources.py: find tracks with yt-dlp and turn one into 48 kHz mono PCM with ffmpeg.
-// The binaries are looked up when a track is found or played, so the bot starts (and runs with music off)
-// without them; `yt-dlp` and `ffmpeg` must be on PATH the way the music guide describes.
+// media/sources.py: find tracks with yt-dlp and turn one into 48 kHz mono PCM with ffmpeg.
+// The binaries are looked up when a track is found or played, so the bot starts (and runs with media off)
+// without them; `yt-dlp` and `ffmpeg` must be on PATH the way the media guide describes.
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,9 +8,9 @@ import { join } from "node:path";
 import { Track } from "./queue.js";
 
 const URL_RE = /^https?:\/\//i;
-export const NEEDS = "music needs `yt-dlp` and `ffmpeg` on your PATH";
+export const NEEDS = "media needs `yt-dlp` and `ffmpeg` on your PATH";
 
-export class MusicUnavailable extends Error {}
+export class MediaUnavailable extends Error {}
 
 // ffmpeg audio filters. Names follow what people know from the big Discord music bots.
 export const FILTERS = {
@@ -27,14 +27,14 @@ export const FILTERS = {
   mono: "pan=mono|c0=.5*c0+.5*c1",
 };
 
-/** Run a program and collect its output. Missing binaries become MusicUnavailable, not a crash. */
+/** Run a program and collect its output. Missing binaries become MediaUnavailable, not a crash. */
 function run(cmd, args, { capture = true } = {}) {
   return new Promise((resolve, reject) => {
     let child;
     try {
       child = spawn(cmd, args, { stdio: ["ignore", capture ? "pipe" : "ignore", "pipe"] });
     } catch (e) {
-      return reject(e.code === "ENOENT" ? new MusicUnavailable(NEEDS) : e);
+      return reject(e.code === "ENOENT" ? new MediaUnavailable(NEEDS) : e);
     }
     const out = [];
     let err = "";
@@ -49,7 +49,7 @@ function run(cmd, args, { capture = true } = {}) {
     child.stderr?.on("data", (d) => {
       if (err.length < 8192) err += d;
     });
-    child.on("error", (e) => fail(e.code === "ENOENT" ? new MusicUnavailable(NEEDS) : e));
+    child.on("error", (e) => fail(e.code === "ENOENT" ? new MediaUnavailable(NEEDS) : e));
     child.on("close", (code) => {
       if (settled) return;
       if (code === 0) {
@@ -107,13 +107,13 @@ export async function streamUrl(track, cookies = "") {
   if (cookies) args.push("--cookies", cookies);
   args.push(track.url);
   const url = (await run("yt-dlp", args)).split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0];
-  if (!url) throw new MusicUnavailable("yt-dlp gave no audio for that link");
+  if (!url) throw new MediaUnavailable("yt-dlp gave no audio for that link");
   return url;
 }
 
 /** Decode a stream into a WAV file the voice connection can play. Returns { path, cleanup }. */
 export async function renderWav(url, { start = 0, volume = 1, filter = "", ffmpeg = "ffmpeg" } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "vectiq-music-"));
+  const dir = mkdtempSync(join(tmpdir(), "vectiq-media-"));
   const path = join(dir, "track.wav");
   const chain = [];
   if (FILTERS[filter]) chain.push(FILTERS[filter]);

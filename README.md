@@ -116,12 +116,14 @@ command), `restorepoints` and `updates`.
 - **Mini games** (`games`, `games:`): `!game connect4|tictactoe|slots|trivia`, `!games`, `!gamestats`, `!gameboard`.
   `allow_unverified`, `join_when`, `winner_coins`, `draw_coins`, `trivia_coins_per_point`, `slots_max_bet`,
   `idle_timeout_seconds`.
-- **Music** (`music`, `music:`): `!play`, `!playnext`, `!search`, `!join`, `!leave`, `!pause`, `!resume`, `!skip`,
+- **Media** (`media`, `media:`): `!play`, `!playnext`, `!search`, `!join`, `!leave`, `!pause`, `!resume`, `!skip`,
   `!forceskip`, `!skipto`, `!back`, `!replay`, `!seek`, `!nowplaying`, `!queue`, `!remove`, `!move`, `!shuffle`,
-  `!clearqueue`, `!removedupes`, `!leavecleanup`, `!loop`, `!volume`, `!filter`, `!247`. Configure `dj_role`,
+  `!clearqueue`, `!removedupes`, `!leavecleanup`, `!loop`, `!volume`, `!filter`, `!247`, `!visualizer`. Configure `dj_role`,
   `default_volume`, `max_volume`, `max_queue`, `max_track_minutes`, `vote_skip_ratio`,
   `leave_when_alone_seconds`, `leave_when_idle_seconds`, `stay_247`, `announce`, `controls`, `search`,
-  `allow_playlists`, `max_playlist`, `ffmpeg`, `cookies_file`. Needs `yt-dlp` and `ffmpeg`.
+  `allow_playlists`, `max_playlist`, `ffmpeg`, `cookies_file`, `visualizer` (off by default) and `visualizer_preset`.
+  `!visualizer on|off|next|previous|list|<look>` and the 🌈 🎨 buttons show a MilkDrop-style visualizer as video
+  (vector-sdk-js with the visualizer). Needs `yt-dlp` and `ffmpeg`.
 
 ### Integrations
 
@@ -171,7 +173,7 @@ under its id.
 
 - Rank and leaderboard image cards: `!rank` and `!leaderboard` send text.
 - Drawn event banners and the picture calendar: `!calendar` and event posts are text/embeds.
-- Music now-playing and queue cards: text and embeds.
+- Media now-playing and queue cards: text and embeds.
 - Python-only ML nudity detectors (`nudenet`, `nsfw-detector`): use `http` or `sightengine` instead.
 - Sentire's binary isn't built or downloaded by vectiq-js; point `sentire.binary` at one.
 

@@ -1,4 +1,4 @@
-// music/queue.py: the queue is pure logic, no audio, so every rule is easy to test.
+// media/queue.py: the queue is pure logic, no audio, so every rule is easy to test.
 export const LOOP_MODES = ["off", "track", "queue"];
 
 /** One song: the page or a direct audio link, plus who asked for it. */
