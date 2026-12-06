@@ -108,6 +108,8 @@ export class Player {
     this.offset = at;
     this.startedAt = Date.now();
     this.paused = false;
+    // vector-sdk-js 0.2+: music in stereo at the configured Opus bitrate (a call starts at 64 kbit/s)
+    await this.conn.setBitrate?.(Math.max(8, Math.min(320, Number(cfg.bitrate ?? 128) || 128)));
     await this.conn.play(media.path);
     this.conn.finished?.().then(() => {
       if (gen === this.gen && !this.paused) this.playNext();

@@ -243,6 +243,7 @@ music:
   allow_playlists: true
   max_playlist: 100           # most songs taken from one playlist
   ffmpeg: ffmpeg              # the ffmpeg program
+  bitrate: 128                # Opus kbit/s for music, in stereo (64 suits speech; 128-192 for music; up to 320)
   cookies_file: ""            # YouTube cookies.txt for servers YouTube asks to "sign in" (see the music guide)
 
 # --- Stream & video alerts (modules.notifications) ----------------------------------------------

@@ -122,7 +122,7 @@ export async function renderWav(url, { start = 0, volume = 1, filter = "", ffmpe
   if (Number(start) > 0) args.push("-ss", Number(start).toFixed(2));
   args.push("-i", url, "-vn");
   if (chain.length) args.push("-af", chain.join(","));
-  args.push("-ac", "1", "-ar", "48000", "-f", "wav", path);
+  args.push("-ac", "2", "-ar", "48000", "-f", "wav", path); // stereo: the SDK plays files in stereo
   const cleanup = () => rmSync(dir, { recursive: true, force: true });
   try {
     await run(ffmpeg, args, { capture: false });
