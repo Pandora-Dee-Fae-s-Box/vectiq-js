@@ -3,8 +3,9 @@ export const LOOP_MODES = ["off", "track", "queue"];
 
 /** One song: the page or a direct audio link, plus who asked for it. */
 export class Track {
-  constructor({ title, url, duration = 0, uploader = "", thumbnail = "", requester = "", requesterName = "", live = false } = {}) {
-    Object.assign(this, { title, url, duration, uploader, thumbnail, requester, requesterName, live });
+  constructor({ title, url, duration = 0, uploader = "", thumbnail = "", requester = "", requesterName = "", live = false, video = false } = {}) {
+    // video: play the picture too (Bot TV), not just the sound
+    Object.assign(this, { title, url, duration, uploader, thumbnail, requester, requesterName, live, video });
   }
   length() {
     return this.live ? "live" : this.duration ? clock(this.duration) : "?";

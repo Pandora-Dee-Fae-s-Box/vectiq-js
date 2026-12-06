@@ -258,3 +258,60 @@ test("media: media.visualizer starts it with the first song", async () => {
     Object.assign(sources, originals);
   }
 });
+
+test("media: Bot TV plays video links as the camera, and !watch forces video", async () => {
+  const { hasVideo, videoFormat } = await import("../src/modules/media/sources.js");
+  assert.ok(hasVideo({ vcodec: "avc1" }));
+  assert.ok(!hasVideo({ formats: [{ vcodec: "none" }] }));
+  assert.ok(!hasVideo({ _type: "url", ie_key: "Youtube", id: "x" }), "flat search hits stay sound only");
+  assert.match(videoFormat(480), /height<=480/);
+
+  const t = await started();
+  const { conn } = addVoice(t, [t.people.alice.id]);
+  const videos = [];
+  conn.playVideo = async (url) => {
+    let done;
+    const v = { url, finished: new Promise((r) => (done = r)), stopped: false, end: () => done(), async ended() { await this.finished; }, async stop() { this.stopped = true; done(); } };
+    videos.push(v);
+    return v;
+  };
+  const savedVideoUrl = sources.videoUrl;
+  sources.videoUrl = async (track) => `https://cdn/${track.title}.mp4`;
+  stubSources([song("Clip"), song("Tune")]);
+  try {
+    // a link with a picture plays as video
+    sources.search = async () => [new Track({ title: "Clip", url: "https://x/clip", duration: 60, video: true })];
+    const out = (await t.say("alice", "!play https://x/clip")).join("\n");
+    assert.match(out, /📺 \*\*Clip\*\*/);
+    assert.equal(videos.length, 1);
+    assert.equal(videos[0].url, "https://cdn/Clip.mp4");
+    assert.equal(conn.played.length, 0, "no separate audio for a video");
+    assert.deepEqual(await t.say("alice", "!pause"), ["❌ Videos can't pause. `skip` or `stop` instead."]);
+    assert.deepEqual(await t.say("alice", "!seek 0:30"), ["❌ Videos play from the start; `replay` starts this one again."]);
+    // !watch makes a search hit play as video
+    sources.search = async () => [new Track({ title: "Tune", url: "https://x/tune", duration: 60 })];
+    await t.say("alice", "!watch tune");
+    videos[0].end();
+    for (let i = 0; i < 50 && videos.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(videos.length, 2, "the next video starts when one ends");
+    assert.equal(playerOf(t).current.title, "Tune");
+  } finally {
+    Object.assign(sources, originals);
+    sources.videoUrl = savedVideoUrl;
+  }
+});
+
+test("media: media.video false keeps everything to sound", async () => {
+  const t = await started("  video: false\n");
+  const { conn } = addVoice(t, [t.people.alice.id]);
+  conn.playVideo = async () => assert.fail("no video");
+  stubSources();
+  try {
+    sources.search = async () => [new Track({ title: "Clip", url: "https://x/clip", duration: 60, video: true })];
+    await t.say("alice", "!play https://x/clip");
+    assert.equal(conn.played.length, 1);
+    assert.match((await t.say("alice", "!watch x")).join("\n"), /Video is off here/);
+  } finally {
+    Object.assign(sources, originals);
+  }
+});

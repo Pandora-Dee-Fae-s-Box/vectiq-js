@@ -76,8 +76,32 @@ const trackOf = (info, requester, requesterName) => {
     requester,
     requesterName,
     live: !!info.is_live,
+    video: hasVideo(info),
   });
 };
+
+/** Does a fully looked-up link have a picture? (Flat search and playlist entries don't say, so: no.) */
+export function hasVideo(info) {
+  if (info._type === "url" || (info.ie_key && !info.formats)) return false;
+  if (info.vcodec && info.vcodec !== "none") return true;
+  return (info.formats ?? []).some((f) => f && (f.vcodec || "none") !== "none");
+}
+
+/** yt-dlp's pick for Bot TV: one file with both picture and sound (ffmpeg plays a single link). */
+export function videoFormat(maxHeight = 720) {
+  const h = Math.max(144, Number(maxHeight) || 720);
+  return `best[vcodec!=none][acodec!=none][height<=${h}]/best[vcodec!=none][acodec!=none]/best[height<=${h}]/best`;
+}
+
+/** The direct link for a track's picture and sound together. */
+export async function videoUrl(track, cookies = "", maxHeight = 720) {
+  const args = ["-f", videoFormat(maxHeight), "-g", "--no-warnings", "--no-playlist"];
+  if (cookies) args.push("--cookies", cookies);
+  args.push(track.url);
+  const url = (await run("yt-dlp", args)).split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0];
+  if (!url) throw new MediaUnavailable("yt-dlp gave no video for that link");
+  return url;
+}
 
 /** A link (video, playlist, SoundCloud, Bandcamp, direct audio...) or search words -> tracks. */
 export async function search(query, { limit = 1, playlist = true, maxPlaylist = 100, site = "ytsearch", requester = "", requesterName = "", cookies = "" } = {}) {
@@ -134,4 +158,4 @@ export async function renderWav(url, { start = 0, volume = 1, filter = "", ffmpe
 }
 
 /** Swappable in tests: the module always goes through this object. */
-export const sources = { search, streamUrl, renderWav };
+export const sources = { search, streamUrl, renderWav, videoUrl };

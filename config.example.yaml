@@ -246,6 +246,8 @@ media:
   bitrate: 128                # Opus kbit/s for music, in stereo (64 suits speech; 128-192 for music; up to 320)
   visualizer: false           # show a MilkDrop-style visualizer as video while music plays; `visualizer on` turns it on
   visualizer_preset: Neon Bloom  # the look it starts with; `visualizer list` shows them all
+  video: true                 # Bot TV: a link to a video plays its picture too (`watch` always does); false = sound only
+  max_video_height: 720       # the sharpest video to fetch (lower uses less bandwidth)
   cookies_file: ""            # YouTube cookies.txt for servers YouTube asks to "sign in" (see the media guide)
 
 # --- Stream & video alerts (modules.notifications) ----------------------------------------------

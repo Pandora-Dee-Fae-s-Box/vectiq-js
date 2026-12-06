@@ -118,7 +118,7 @@ command), `restorepoints` and `updates`.
   `idle_timeout_seconds`.
 - **Media** (`media`, `media:`): `!play`, `!playnext`, `!search`, `!join`, `!leave`, `!pause`, `!resume`, `!skip`,
   `!forceskip`, `!skipto`, `!back`, `!replay`, `!seek`, `!nowplaying`, `!queue`, `!remove`, `!move`, `!shuffle`,
-  `!clearqueue`, `!removedupes`, `!leavecleanup`, `!loop`, `!volume`, `!filter`, `!247`, `!visualizer`. Configure `dj_role`,
+  `!clearqueue`, `!removedupes`, `!leavecleanup`, `!loop`, `!volume`, `!filter`, `!247`, `!visualizer`, `!watch` (Bot TV: a link to a video plays its picture too, `video` and `max_video_height`). Configure `dj_role`,
   `default_volume`, `max_volume`, `max_queue`, `max_track_minutes`, `vote_skip_ratio`,
   `leave_when_alone_seconds`, `leave_when_idle_seconds`, `stay_247`, `announce`, `controls`, `search`,
   `allow_playlists`, `max_playlist`, `ffmpeg`, `cookies_file`, `visualizer` (off by default) and `visualizer_preset`.
