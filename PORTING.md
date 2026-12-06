@@ -35,7 +35,7 @@ vectiq-js is a one-to-one port of [Vectiq](https://github.com/lucky-edgelord/aio
 | `leveling` | Leveling | ✅ ported |
 | `economy` | Economy | ✅ ported |
 | `giveaways` | Giveaways | ✅ ported |
-| `music` | Music | ⬜ not yet |
+| `media` | Media | ⬜ not yet |
 | `games` | Mini games | ⬜ not yet |
 | `webhooks` | Webhooks | ⬜ not yet |
 | `mcp` | MCP server | ⬜ not yet |

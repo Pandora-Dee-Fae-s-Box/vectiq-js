@@ -1,12 +1,12 @@
-// cogs/music.py: music in voice channels, with the commands people know from the big Discord music bots.
+// cogs/media.py: music and video in voice channels, with the commands people know from the big Discord music bots.
 // vector-sdk-js plays a decoded resource and has no pause/seek/live volume, so the player restarts a track at
 // its position for those; everything the commands say is the Python bot's wording.
 import { CheckFailure } from "../commands.js";
 import { embed, fail, nameOf, ok } from "../utils/embeds.js";
 import { reactionInfo } from "../utils/reactions.js";
-import { CONTROLS, Player } from "./music/player.js";
-import { LOOP_MODES, clock, parseTime } from "./music/queue.js";
-import { FILTERS, MusicUnavailable, sources } from "./music/sources.js";
+import { CONTROLS, Player, presets } from "./media/player.js";
+import { LOOP_MODES, clock, parseTime } from "./media/queue.js";
+import { FILTERS, MediaUnavailable, sources } from "./media/sources.js";
 
 const WATCH_MS = 15_000;
 
@@ -27,13 +27,13 @@ async function voiceChannelOf(guild, who) {
 
 const say = (ctx, text) => ctx.send(text);
 
-class Music {
+class Media {
   constructor(bot, state) {
     this.bot = bot;
     this.state = state;
   }
   get cfg() {
-    return this.bot.config.section("music");
+    return this.bot.config.section("media");
   }
 
   player(ctx) {
@@ -123,7 +123,7 @@ class Music {
         cookies: String(cfg.cookies_file ?? "") || "",
       });
     } catch (e) {
-      if (e instanceof MusicUnavailable) {
+      if (e instanceof MediaUnavailable) {
         await say(ctx, fail(e.message));
         return null;
       }
@@ -221,13 +221,23 @@ class Music {
     } else if (action === "stop") {
       await p.leave();
       delete this.state.players[String(r.guildId)];
-      await p._say(`⏹️ ${who} stopped the music. Bye!`);
+      await p._say(`⏹️ ${who} stopped the player. Bye!`);
     } else if (action === "loop") {
       p.queue.loop = LOOP_MODES[(LOOP_MODES.indexOf(p.queue.loop) + 1) % LOOP_MODES.length];
       await p._say(`🔁 Loop: **${p.queue.loop}**`);
     } else if (action === "shuffle") {
       p.queue.shuffle();
       await p._say(`🔀 ${who} shuffled the queue.`);
+    } else if (action === "visualizer" && p.canVisualize()) {
+      if (p.visualizer) {
+        await p.hideVisualizer();
+        await p._say(`🌈 ${who} turned the visualizer off.`);
+      } else {
+        const err = await p.showVisualizer();
+        await p._say(err ? fail(`I couldn't start the visualizer: ${err}`) : `🌈 ${who} turned the visualizer on: **${p.preset}**.`);
+      }
+    } else if (action === "preset" && p.canVisualize()) {
+      await p._say(`🎨 ${who} changed the look: **${await p.changePreset("next")}**.`);
     }
   }
 
@@ -253,31 +263,31 @@ class Music {
   }
 }
 
-const musicOf = (bot, state) => (state.music ??= new Music(bot, state));
+const mediaOf = (bot, state) => (state.media ??= new Media(bot, state));
 
 export default {
-  name: "music",
+  name: "media",
   check(ctx) {
-    if (!ctx.guild) throw new CheckFailure("Music only works inside a community.");
+    if (!ctx.guild) throw new CheckFailure("Media only works inside a community.");
   },
   setup(bot, state) {
     state.players ??= {};
     state.searches ??= new Map();
-    bot.music = musicOf(bot, state);
-    state.watch = setInterval(() => bot.music.tick().catch((e) => console.log("music watch failed:", e?.message ?? e)), WATCH_MS);
+    bot.media = mediaOf(bot, state);
+    state.watch = setInterval(() => bot.media.tick().catch((e) => console.log("media watch failed:", e?.message ?? e)), WATCH_MS);
     state.watch.unref?.();
   },
   async teardown(bot, state) {
     clearInterval(state.watch);
-    delete bot.music;
+    delete bot.media;
     for (const p of Object.values(state.players ?? {})) await p.leave().catch(() => {});
     state.players = {};
     state.searches?.clear();
   },
   events: {
-    messageCreate: (bot, message, state) => musicOf(bot, state).pendingSearch(message),
-    messageReactionAdd: (bot, reaction, user, state) => musicOf(bot, state).press(reaction, user),
-    messageReactionRemove: (bot, reaction, user, state) => musicOf(bot, state).press(reaction, user), // reactions toggle
+    messageCreate: (bot, message, state) => mediaOf(bot, state).pendingSearch(message),
+    messageReactionAdd: (bot, reaction, user, state) => mediaOf(bot, state).press(reaction, user),
+    messageReactionRemove: (bot, reaction, user, state) => mediaOf(bot, state).press(reaction, user), // reactions toggle
   },
   commands: [
     {
@@ -287,7 +297,7 @@ export default {
       args: ["query:rest?="],
       async run(ctx, query) {
         if (!query) return say(ctx, "What should I play? `play <song name or link>`. Mini games are `game <name>`.");
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         return m.enqueue(ctx, query);
       },
     },
@@ -297,7 +307,7 @@ export default {
       help: "Put a song at the front of the queue.",
       args: ["query:rest"],
       async run(ctx, query) {
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         const p = m.player(ctx);
         if (p && !(await m.isDj(ctx, p))) return say(ctx, fail("Only DJs can jump the queue."));
         return m.enqueue(ctx, query, { front: true });
@@ -309,7 +319,7 @@ export default {
       help: "Show the top results and pick one by typing its number.",
       args: ["query:rest"],
       async run(ctx, query) {
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         const tracks = await m.find(ctx, query, 5);
         if (!tracks) return;
         const lines = tracks.map((t, i) => `\`${i + 1}.\` **${t.title}** \`${t.length()}\` · ${t.uploader}`);
@@ -336,7 +346,7 @@ export default {
       name: "join",
       help: "Join your voice channel.",
       async run(ctx) {
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         const p = await m.connect(ctx);
         if (p) await say(ctx, ok(`Joined #${p.name}.`));
       },
@@ -346,7 +356,7 @@ export default {
       aliases: ["dc", "disconnect", "stop"],
       help: "Stop, clear the queue and leave the voice channel.",
       async run(ctx) {
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         const p = await m.needPlayer(ctx, { dj: true });
         if (!p) return;
         await p.leave();
@@ -358,7 +368,7 @@ export default {
       name: "pause",
       help: "Pause.",
       async run(ctx) {
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         const p = await m.needPlayer(ctx, { dj: true });
         if (p && p.current && !p.paused) {
           p.pause();
@@ -371,7 +381,7 @@ export default {
       aliases: ["unpause"],
       help: "Carry on after pause.",
       async run(ctx) {
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         const p = await m.needPlayer(ctx, { dj: true });
         if (p?.paused) {
           await p.resume();
@@ -384,7 +394,7 @@ export default {
       aliases: ["s", "next"],
       help: "Skip the song. DJs and whoever added it skip at once; others vote.",
       async run(ctx) {
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         const p = await m.needPlayer(ctx);
         if (!p || !p.current) return;
         if ((await m.isDj(ctx, p)) || String(ctx.author.id) === p.current.requester) {
@@ -407,7 +417,7 @@ export default {
       aliases: ["fs"],
       help: "Skip without a vote (DJs).",
       async run(ctx) {
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         const p = await m.needPlayer(ctx, { dj: true });
         if (p?.current) {
           const title = p.current.title;
@@ -422,7 +432,7 @@ export default {
       help: "Jump to a song in the queue.",
       args: ["position:int"],
       async run(ctx, position) {
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         const p = await m.needPlayer(ctx, { dj: true });
         if (!p) return;
         try {
@@ -438,7 +448,7 @@ export default {
       aliases: ["previous", "prev"],
       help: "Play the previous song again.",
       async run(ctx) {
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         const p = await m.needPlayer(ctx, { dj: true });
         if (!p) return;
         if (p.queue.back() === null) return say(ctx, fail("There's no previous song."));
@@ -450,7 +460,7 @@ export default {
       aliases: ["restart"],
       help: "Start the song from the beginning.",
       async run(ctx) {
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         const p = await m.needPlayer(ctx, { dj: true });
         if (p) {
           await p.restartAt(0);
@@ -463,7 +473,7 @@ export default {
       help: "Jump to a time: `seek 1:30`, `seek 90`, `seek +30`, `seek -10`.",
       args: ["to"],
       async run(ctx, to) {
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         const p = await m.needPlayer(ctx, { dj: true });
         if (!p || !p.current) return;
         if (p.current.live) return say(ctx, fail("You can't seek in a live stream."));
@@ -485,7 +495,7 @@ export default {
       aliases: ["np", "current"],
       help: "What's playing: the cover, a progress bar and control buttons.",
       async run(ctx) {
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         const p = m.player(ctx);
         if (!p || !p.current) return say(ctx, "Nothing is playing.");
         await p.announce(ctx.channel);
@@ -497,7 +507,7 @@ export default {
       help: "The queue, ten songs per page.",
       args: ["page:int=1"],
       async run(ctx, page) {
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         const p = m.player(ctx);
         if (!p || (p.current === null && !p.queue.length)) return say(ctx, "The queue is empty.");
         await m.sendQueue(ctx.channel, p, page);
@@ -509,7 +519,7 @@ export default {
       help: "Take a song out of the queue.",
       args: ["position:int"],
       async run(ctx, position) {
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         const p = await m.needPlayer(ctx);
         if (!p) return;
         const t = p.queue.tracks[position - 1];
@@ -525,7 +535,7 @@ export default {
       help: "Move a song in the queue: `move 5 1`.",
       args: ["src:int", "dest:int"],
       async run(ctx, src, dest) {
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         const p = await m.needPlayer(ctx, { dj: true });
         if (!p) return;
         let t;
@@ -541,7 +551,7 @@ export default {
       name: "shuffle",
       help: "Shuffle the queue.",
       async run(ctx) {
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         const p = await m.needPlayer(ctx, { dj: true });
         if (p) {
           p.queue.shuffle();
@@ -554,7 +564,7 @@ export default {
       aliases: ["cq"],
       help: "Empty the queue (the current song keeps playing).",
       async run(ctx) {
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         const p = await m.needPlayer(ctx, { dj: true });
         if (p) await say(ctx, ok(`Cleared ${p.queue.clear()} songs.`));
       },
@@ -564,7 +574,7 @@ export default {
       aliases: ["dedupe"],
       help: "Remove songs that are in the queue twice.",
       async run(ctx) {
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         const p = await m.needPlayer(ctx, { dj: true });
         if (p) await say(ctx, ok(`Removed ${p.queue.dedupe()} duplicates.`));
       },
@@ -573,7 +583,7 @@ export default {
       name: "leavecleanup",
       help: "Remove songs added by people who left the voice channel.",
       async run(ctx) {
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         const p = await m.needPlayer(ctx, { dj: true });
         if (!p) return;
         const here = new Set(await p.listeners());
@@ -588,7 +598,7 @@ export default {
       help: "Loop: `loop track`, `loop queue` or `loop off` (no word: cycle through them).",
       args: ["mode?="],
       async run(ctx, mode) {
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         const p = await m.needPlayer(ctx, { dj: true });
         if (!p) return;
         mode = (mode ?? "").toLowerCase() || LOOP_MODES[(LOOP_MODES.indexOf(p.queue.loop) + 1) % LOOP_MODES.length];
@@ -605,7 +615,7 @@ export default {
       help: "Set the volume: `volume 60`.",
       args: ["percent:int?"],
       async run(ctx, percent) {
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         const p = await m.needPlayer(ctx, { dj: percent !== null });
         if (!p) return;
         if (percent === null) return say(ctx, `🔊 ${p.volume}%`);
@@ -621,7 +631,7 @@ export default {
       help: "Audio filters: `filter bassboost`, `filter nightcore`, `filter off`. No name lists them.",
       args: ["name?="],
       async run(ctx, name) {
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         if (!name) return say(ctx, "Filters: " + Object.keys(FILTERS).map((f) => `\`${f}\``).join(", ") + ", `off`");
         const p = await m.needPlayer(ctx, { dj: true });
         if (!p) return;
@@ -637,12 +647,48 @@ export default {
       aliases: ["stay", "24/7"],
       help: "Stay in the voice channel even when it's empty or the queue ends.",
       async run(ctx) {
-        const m = ctx.bot.music;
+        const m = ctx.bot.media;
         const p = await m.needPlayer(ctx, { dj: true });
         if (p) {
           p.stay = !p.stay;
           await say(ctx, `🌙 24/7 mode is **${p.stay ? "on" : "off"}**.`);
         }
+      },
+    },
+    {
+      name: "visualizer",
+      aliases: ["viz", "visualiser"],
+      help: "A MilkDrop-style light show as video while music plays: `visualizer on`, `off`, `next`, `previous`, `list`, or a look's name or number. No argument says what's showing.",
+      args: ["what:rest?="],
+      async run(ctx, what) {
+        const m = ctx.bot.media;
+        what = String(what ?? "").trim();
+        const word = what.toLowerCase();
+        if (["list", "presets", "looks"].includes(word)) {
+          const names = await presets(ctx.bot.client);
+          if (!names.length) return say(ctx, fail("This bot's Vector SDK has no visualizer yet."));
+          return say(ctx, "🎨 Looks:\n" + names.map((n, i) => `\`${i + 1}.\` ${n}`).join("\n"));
+        }
+        const p = await m.needPlayer(ctx, { dj: !!what });
+        if (!p) return;
+        if (!what) return say(ctx, p.visualizer ? `🌈 The visualizer is on: **${p.preset}**.` : "🌈 The visualizer is off. Turn it on with `visualizer on`.");
+        if (!p.canVisualize()) return say(ctx, fail("This bot's Vector SDK has no visualizer yet."));
+        if (["on", "start", "show"].includes(word)) {
+          const err = await p.showVisualizer();
+          if (err) return say(ctx, fail(`I couldn't start the visualizer: ${err}`));
+          return say(ctx, `🌈 Visualizer on: **${p.preset}**. Turn on video in the call to watch.`);
+        }
+        if (["off", "stop", "hide"].includes(word)) {
+          await p.hideVisualizer();
+          return say(ctx, "🌈 Visualizer off.");
+        }
+        let name;
+        try {
+          name = await p.changePreset(word === "next" ? "next" : ["previous", "prev", "back"].includes(word) ? "previous" : what);
+        } catch {
+          return say(ctx, fail("I don't know that look. `visualizer list` shows them."));
+        }
+        await say(ctx, `🎨 Look: **${name}**` + (p.visualizer ? "" : " (when the visualizer is on)"));
       },
     },
   ],

@@ -1,4 +1,4 @@
-// music/player.py: one player per community: the voice connection, the queue and what's playing.
+// media/player.py: one player per community: the voice connection, the queue and what's playing.
 // vector-sdk-js takes a whole decoded resource (a Buffer or a file ffmpeg can read) and has no pause, seek or
 // live volume on the connection, so pausing and changing volume/filters restart the current track at the
 // position it had reached. That keeps the commands and their wording the same as the Python bot.
@@ -6,7 +6,21 @@ import { FILTERS, sources } from "./sources.js";
 import { LOOP_MODES, Queue, clock } from "./queue.js";
 
 // Reaction buttons under the "Now playing" card. Reacting (or un-reacting) presses the button.
-export const CONTROLS = { "⏯": "pause", "⏭": "skip", "⏹": "stop", "🔁": "loop", "🔀": "shuffle", "📜": "queue" };
+export const CONTROLS = { "⏯": "pause", "⏭": "skip", "⏹": "stop", "🔁": "loop", "🔀": "shuffle", "📜": "queue", "🌈": "visualizer", "🎨": "preset" };
+// Only shown when the SDK can draw a visualizer (vector-sdk-js with startVisualizer).
+export const VISUALIZER_CONTROLS = ["🌈", "🎨"];
+
+/** The visualizer looks the SDK knows, in order (empty on an SDK without a visualizer). Tests swap `looks.presets`. */
+export const presets = (client) => looks.presets(client);
+export const looks = { presets: sdkPresets };
+async function sdkPresets(client) {
+  try {
+    const sdk = await import("vector-sdk-js");
+    return sdk.Visualizer?.presets ? [...(await sdk.Visualizer.presets(client))] : [];
+  } catch {
+    return [];
+  }
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** A progress bar with a dot, like the Python bot's. */
@@ -37,6 +51,9 @@ export class Player {
     this.paused = false;
     this.pausedAt = 0;
     this._chain = Promise.resolve();
+    // The visualizer: off unless media.visualizer or `visualizer on`. It runs as the bot's camera while in the call.
+    this.visual = !!cog.cfg.visualizer;
+    this.preset = String(cog.cfg.visualizer_preset ?? "");
   }
 
   get current() { return this.queue.current; }
@@ -55,6 +72,7 @@ export class Player {
     const extras = [`🔊 ${this.volume}%`];
     if (this.queue.loop !== "off") extras.push(`🔁 ${this.queue.loop}`);
     if (this.filter) extras.push(`🎛️ ${this.filter}`);
+    if (this.visualizer) extras.push(`🌈 ${this.preset}`);
     const who = t.requesterName ? ` · added by ${t.requesterName}` : "";
     return `${state} **${t.title}**\n${t.url}\n${bar(this.position, t.duration)} \`${pos}\`\n${extras.join(" · ")}${who}`;
   }
@@ -85,7 +103,7 @@ export class Player {
         await this._start(track);
         return track;
       } catch (e) {
-        console.log("music: couldn't play", track.url, e?.message ?? e);
+        console.log("media: couldn't play", track.url, e?.message ?? e);
         await this._say(`⚠️ Couldn't play **${track.title}**, skipping it.`);
         track = this.queue.advance({ skipped: true });
       }
@@ -110,6 +128,7 @@ export class Player {
     this.paused = false;
     // vector-sdk-js 0.2+: music in stereo at the configured Opus bitrate (a call starts at 64 kbit/s)
     await this.conn.setBitrate?.(Math.max(8, Math.min(320, Number(cfg.bitrate ?? 128) || 128)));
+    if (this.visual && !this.visualizer) await this.showVisualizer();
     await this.conn.play(media.path);
     this.conn.finished?.().then(() => {
       if (gen === this.gen && !this.paused) this.playNext();
@@ -160,7 +179,63 @@ export class Player {
     this.idleSince = Date.now();
   }
 
+  // -- visualizer ------------------------------------------------------------------------------
+
+  canVisualize() {
+    return typeof this.conn?.startVisualizer === "function";
+  }
+
+  get visualizer() {
+    return this.conn?.currentVisualizer ?? null;
+  }
+
+  /** Turn the visualizer on. Returns why it can't, or null. */
+  async showVisualizer() {
+    this.visual = true;
+    if (!this.canVisualize()) return "this Vector SDK has no visualizer; update vector-sdk-js";
+    if (this.visualizer) return null;
+    let v;
+    try {
+      v = await this.conn.startVisualizer({ preset: this.preset || undefined });
+    } catch (e) {
+      if (!this.preset) return e?.message ?? String(e);
+      this.preset = ""; // a bad preset name: start with the first look
+      try {
+        v = await this.conn.startVisualizer();
+      } catch (e2) {
+        console.log("media: couldn't start the visualizer:", e2?.message ?? e2);
+        return e2?.message ?? String(e2);
+      }
+    }
+    this.preset = v.preset;
+    return null;
+  }
+
+  async hideVisualizer() {
+    this.visual = false;
+    await this.visualizer?.stop?.().catch?.(() => {});
+  }
+
+  /** `next`, `previous` or a look's name or number. Remembered while the visualizer is off. Throws on an unknown one. */
+  async changePreset(how) {
+    const names = await presets(this.cog.bot.client);
+    const v = this.visualizer;
+    if (how === "next" || how === "previous") {
+      if (v) return (this.preset = how === "next" ? await v.nextPreset() : await v.previousPreset());
+      const i = names.indexOf(this.preset);
+      if (names.length) this.preset = names[(i + (how === "next" ? 1 : -1) + names.length) % names.length];
+      return this.preset;
+    }
+    if (/^\d+$/.test(how) && Number(how) >= 1 && Number(how) <= names.length) how = names[Number(how) - 1];
+    const low = how.toLowerCase();
+    const match = names.find((n) => n.toLowerCase() === low) ?? names.find((n) => n.toLowerCase().includes(low));
+    if (!match) throw new RangeError(how);
+    this.preset = v ? await v.setPreset(match) : match;
+    return this.preset;
+  }
+
   async leave() {
+    await this.hideVisualizer();
     await this.stop();
     try {
       await this.conn?.disconnect?.();
@@ -183,7 +258,7 @@ export class Player {
 
   state() {
     const next = this.queue.tracks[0]?.title ?? "";
-    return { position: this.position, paused: this.paused, volume: this.volume, loop: this.queue.loop, filter: this.filter, upNext: this.queue.length, queueSeconds: this.queue.totalSeconds(), nextTitle: next };
+    return { position: this.position, paused: this.paused, volume: this.volume, loop: this.queue.loop, filter: this.filter, upNext: this.queue.length, queueSeconds: this.queue.totalSeconds(), nextTitle: next, visualizer: this.visualizer ? this.preset : "" };
   }
 
   /** Post "Now playing" with control buttons; remembers it so the buttons work. */
@@ -195,12 +270,13 @@ export class Player {
     try {
       msg = await ch.send(text);
     } catch (e) {
-      console.log("music: couldn't post now playing:", e?.message ?? e);
+      console.log("media: couldn't post now playing:", e?.message ?? e);
       return null;
     }
     this.npMessage = msg;
     if (this.cog.cfg.controls !== false) {
       for (const emoji of Object.keys(CONTROLS)) {
+        if (VISUALIZER_CONTROLS.includes(emoji) && !this.canVisualize()) continue;
         try {
           await msg.react?.(emoji);
         } catch {

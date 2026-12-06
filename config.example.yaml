@@ -38,7 +38,7 @@ modules:              # every feature is a module: on or off. Only modules that 
   economy: true
   giveaways: true
   games: true         # WebXDC mini games
-  music: false        # music in voice channels (needs: pip install "vectiq[music]" and ffmpeg)
+  media: false        # music and video in voice channels (needs: pip install "vectiq[media]" and ffmpeg)
   # Integrations
   webhooks: true
   mcp: false          # MCP server: Claude and other AI assistants manage your communities (pip install "vectiq[mcp]")
@@ -224,8 +224,8 @@ imageguard:
     header: ""                # optional auth header name, e.g. Authorization
     header_env: ""            # .env variable holding its value
 
-# --- Music (modules.music; needs pip install "vectiq[music]" and ffmpeg) ----------------------
-music:
+# --- Media (modules.media; needs pip install "vectiq[media]" and ffmpeg) ----------------------
+media:
   dj_role: DJ                 # who controls the player (skip without voting, volume, loop...). Blank = everyone.
                               # Staff with Manage Channels and anyone alone with the bot are always DJs.
   default_volume: 80          # percent
@@ -238,13 +238,15 @@ music:
   stay_247: false             # stay in the channel by default (24/7 mode); `247` toggles it
   announce: true              # post "Now playing" in the chat when a song starts
   cards: true                 # "Now playing" and the queue as picture cards with cover art (false = text)
-  controls: true              # reaction buttons under "Now playing": ⏯ ⏭ ⏹ 🔁 🔀 📜
+  controls: true              # reaction buttons under "Now playing": ⏯ ⏭ ⏹ 🔁 🔀 📜 (and 🌈 🎨 for the visualizer)
   search: ytsearch            # ytsearch (YouTube) | ytmsearch (YouTube Music) | scsearch (SoundCloud)
   allow_playlists: true
   max_playlist: 100           # most songs taken from one playlist
   ffmpeg: ffmpeg              # the ffmpeg program
   bitrate: 128                # Opus kbit/s for music, in stereo (64 suits speech; 128-192 for music; up to 320)
-  cookies_file: ""            # YouTube cookies.txt for servers YouTube asks to "sign in" (see the music guide)
+  visualizer: false           # show a MilkDrop-style visualizer as video while music plays; `visualizer on` turns it on
+  visualizer_preset: Neon Bloom  # the look it starts with; `visualizer list` shows them all
+  cookies_file: ""            # YouTube cookies.txt for servers YouTube asks to "sign in" (see the media guide)
 
 # --- Stream & video alerts (modules.notifications) ----------------------------------------------
 notifications:

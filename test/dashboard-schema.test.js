@@ -23,7 +23,7 @@ test("schema: the groups and fields match the Python dashboard", () => {
   assert.equal(FIELDS["verification.mode"].restart, true);
   assert.deepEqual(FIELDS["moderation.warn_action"].options, ["timeout", "kick", "ban", "none"]);
   assert.deepEqual(FIELDS["linksafety.action"].options, ACTIONS);
-  assert.equal(FIELDS["music.vote_skip_ratio"].min, 0.05);
+  assert.equal(FIELDS["media.vote_skip_ratio"].min, 0.05);
   assert.equal(FIELDS["dashboard.port"].max, 65535);
   assert.equal(FIELDS["welcome.message"].type, "longtext");
   assert.equal(FIELDS["onboarding.role_menu"].type, "emoji_map");

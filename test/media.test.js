@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setup } from "./fake.js";
-import { Queue, Track, LOOP_MODES, clock, parseTime } from "../src/modules/music/queue.js";
-import { sources } from "../src/modules/music/sources.js";
+import { Queue, Track, LOOP_MODES, clock, parseTime } from "../src/modules/media/queue.js";
+import { sources } from "../src/modules/media/sources.js";
 
 const originals = { search: sources.search, streamUrl: sources.streamUrl, renderWav: sources.renderWav };
 const song = (title, url = `https://example.com/${title}`, requester = "npub1nobody") => new Track({ title, url, duration: 180, uploader: "Uploader", requester, requesterName: "alice" });
@@ -14,12 +14,12 @@ function stubSources(tracks = [song("Song")]) {
     return (found.length ? found : tracks).slice(0, limit);
   };
   sources.streamUrl = async () => "https://cdn.example.com/audio";
-  sources.renderWav = async () => ({ path: "/tmp/vectiq-music-test.wav", cleanup() {} });
+  sources.renderWav = async () => ({ path: "/tmp/vectiq-media-test.wav", cleanup() {} });
 }
 
 async function started(extra = "") {
-  const t = setup(`modules:\n  music: true\nmusic:\n  dj_role: DJ\n${extra}`);
-  t.bot.module("music").ported = true;
+  const t = setup(`modules:\n  media: true\nmedia:\n  dj_role: DJ\n${extra}`);
+  t.bot.module("media").ported = true;
   await t.bot.applySettings();
   return t;
 }
@@ -51,9 +51,9 @@ function addVoice(t, ids) {
   return { vc, conn, played };
 }
 
-const playerOf = (t) => t.bot.loaded.get("music").state.players.guild1;
+const playerOf = (t) => t.bot.loaded.get("media").state.players.guild1;
 
-test("music: the queue's rules match the Python bot", () => {
+test("media: the queue's rules match the Python bot", () => {
   const q = new Queue(3);
   const a = song("a"), b = song("b"), c = song("c"), d = song("d");
   assert.equal(q.add([a, b, c, d]), 3, "the queue is capped");
@@ -80,7 +80,7 @@ test("music: the queue's rules match the Python bot", () => {
   assert.deepEqual(LOOP_MODES, ["off", "track", "queue"]);
 });
 
-test("music: clock and parse_time", () => {
+test("media: clock and parse_time", () => {
   assert.equal(clock(0), "0:00");
   assert.equal(clock(90), "1:30");
   assert.equal(clock(3723), "1:02:03");
@@ -91,7 +91,7 @@ test("music: clock and parse_time", () => {
   assert.throws(() => parseTime("1:xx"));
 });
 
-test("music: the commands when nothing is playing", async () => {
+test("media: the commands when nothing is playing", async () => {
   const t = await started();
   assert.deepEqual(await t.say("alice", "!play"), ["What should I play? `play <song name or link>`. Mini games are `game <name>`."]);
   assert.deepEqual(await t.say("alice", "!play song"), ["❌ Join a voice channel first."]);
@@ -104,7 +104,7 @@ test("music: the commands when nothing is playing", async () => {
   assert.deepEqual(await t.say("alice", "!volume 10"), ["❌ I'm not playing anything. Start with `play <song or link>`."]);
 });
 
-test("music: play, announce with buttons, queue, volume, seek and filters", async () => {
+test("media: play, announce with buttons, queue, volume, seek and filters", async () => {
   const t = await started();
   addVoice(t, [t.people.alice.id]);
   stubSources([song("First")]);
@@ -139,7 +139,7 @@ test("music: play, announce with buttons, queue, volume, seek and filters", asyn
   }
 });
 
-test("music: DJ checks and the skip vote", async () => {
+test("media: DJ checks and the skip vote", async () => {
   const t = await started("  vote_skip_ratio: 1.0\n");
   addVoice(t, [t.people.alice.id, t.people.mod.id]);
   stubSources([song("One"), song("Two"), song("Three"), song("Four")]);
@@ -176,7 +176,7 @@ test("music: DJ checks and the skip vote", async () => {
   }
 });
 
-test("music: search asks for a number and queues what you pick", async () => {
+test("media: search asks for a number and queues what you pick", async () => {
   const t = await started();
   addVoice(t, [t.people.alice.id]);
   stubSources([song("Alpha"), song("Beta")]);
@@ -193,11 +193,68 @@ test("music: search asks for a number and queues what you pick", async () => {
   }
 });
 
-test("music: music only works inside a community", async () => {
+test("media: media only works inside a community", async () => {
   const t = await started();
   const dmSent = [];
   const dm = { id: "dm1", send: async (p) => (dmSent.push(p), { react: async () => {} }) };
   await t.bot.onMessage({ content: "!play x", author: t.people.alice.user, member: null, guild: null, channel: dm });
   const last = dmSent.at(-1);
-  assert.match(String(last?.content ?? last), /Music only works inside a community\./);
+  assert.match(String(last?.content ?? last), /Media only works inside a community\./);
+});
+
+test("media: the visualizer is optional, with a command and buttons", async () => {
+  const { looks } = await import("../src/modules/media/player.js");
+  const NAMES = ["Neon Bloom", "Ember", "Sunrise"];
+  const savedPresets = looks.presets;
+  looks.presets = async () => NAMES;
+  const t = await started();
+  const { conn } = addVoice(t, [t.people.alice.id]);
+  let viz = null;
+  conn.startVisualizer = async ({ preset } = {}) => {
+    if (preset !== undefined && !NAMES.includes(preset)) throw new Error("no such preset");
+    viz = {
+      preset: preset ?? NAMES[0],
+      async setPreset(n) { return (this.preset = n); },
+      async nextPreset() { return (this.preset = NAMES[(NAMES.indexOf(this.preset) + 1) % NAMES.length]); },
+      async previousPreset() { return (this.preset = NAMES[(NAMES.indexOf(this.preset) + NAMES.length - 1) % NAMES.length]); },
+      async stop() { viz = null; },
+    };
+    return viz;
+  };
+  Object.defineProperty(conn, "currentVisualizer", { get: () => viz });
+  stubSources([song("First")]);
+  try {
+    await t.say("alice", "!play First");
+    assert.equal(viz, null, "off unless asked for");
+    assert.deepEqual(t.reacts, ["⏯", "⏭", "⏹", "🔁", "🔀", "📜", "🌈", "🎨"], "visualizer buttons when the SDK can draw one");
+    assert.deepEqual(await t.say("alice", "!visualizer"), ["🌈 The visualizer is off. Turn it on with `visualizer on`."]);
+    assert.deepEqual(await t.say("alice", "!visualizer on"), ["🌈 Visualizer on: **Neon Bloom**. Turn on video in the call to watch."]);
+    assert.deepEqual(await t.say("alice", "!visualizer next"), ["🎨 Look: **Ember**"]);
+    assert.deepEqual(await t.say("alice", "!visualizer 3"), ["🎨 Look: **Sunrise**"]);
+    assert.deepEqual(await t.say("alice", "!visualizer disco"), ["❌ I don't know that look. `visualizer list` shows them."]);
+    assert.match((await t.say("alice", "!visualizer list")).join("\n"), /`2\.` Ember/);
+    assert.match(playerOf(t).nowText(), /🌈 Sunrise/);
+    assert.deepEqual(await t.say("alice", "!visualizer off"), ["🌈 Visualizer off."]);
+    assert.equal(viz, null);
+    assert.deepEqual(await t.say("alice", "!visualizer previous"), ["🎨 Look: **Ember** (when the visualizer is on)"]);
+    await t.say("alice", "!visualizer on");
+    assert.equal(viz.preset, "Ember", "the look chosen while off is used");
+  } finally {
+    Object.assign(sources, originals);
+    looks.presets = savedPresets;
+  }
+});
+
+test("media: media.visualizer starts it with the first song", async () => {
+  const t = await started("  visualizer: true\n  visualizer_preset: Ember\n");
+  const { conn } = addVoice(t, [t.people.alice.id]);
+  const started_ = [];
+  conn.startVisualizer = async (o) => (started_.push(o), { preset: o?.preset ?? "Neon Bloom" });
+  stubSources([song("First")]);
+  try {
+    await t.say("alice", "!play First");
+    assert.deepEqual(started_, [{ preset: "Ember" }]);
+  } finally {
+    Object.assign(sources, originals);
+  }
 });
