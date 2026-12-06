@@ -54,6 +54,20 @@ export class Player {
     // The visualizer: off unless media.visualizer or `visualizer on`. It runs as the bot's camera while in the call.
     this.visual = !!cog.cfg.visualizer;
     this.preset = String(cog.cfg.visualizer_preset ?? "");
+    // Bot TV: a video track plays as the bot's camera, picture and sound together.
+    this.video = null;
+  }
+
+  canVideo() {
+    return typeof this.conn?.playVideo === "function" && this.cog.cfg.video !== false;
+  }
+  showingVideo() {
+    return !!this.video;
+  }
+  stopVideo() {
+    const v = this.video;
+    this.video = null;
+    void v?.stop?.()?.catch?.(() => {});
   }
 
   get current() { return this.queue.current; }
@@ -67,12 +81,13 @@ export class Player {
   nowText() {
     const t = this.current;
     if (!t) return "Nothing is playing.";
-    const state = this.paused ? "⏸️" : "▶️";
+    const state = this.video ? "📺" : this.paused ? "⏸️" : "▶️";
     const pos = `${clock(this.position)} / ${t.length()}`;
     const extras = [`🔊 ${this.volume}%`];
     if (this.queue.loop !== "off") extras.push(`🔁 ${this.queue.loop}`);
     if (this.filter) extras.push(`🎛️ ${this.filter}`);
     if (this.visualizer) extras.push(`🌈 ${this.preset}`);
+    if (this.video) extras.push("📺 video");
     const who = t.requesterName ? ` · added by ${t.requesterName}` : "";
     return `${state} **${t.title}**\n${t.url}\n${bar(this.position, t.duration)} \`${pos}\`\n${extras.join(" · ")}${who}`;
   }
@@ -81,7 +96,8 @@ export class Player {
     const t = this.current;
     if (!t) return "Nothing is playing.";
     const who = t.requesterName ? ` · added by ${t.requesterName}` : "";
-    return `🎶 **${t.title}** \`${t.length()}\`${who}\n${t.url}`;
+    const icon = t.video && this.canVideo() ? "📺" : "🎶";
+    return `${icon} **${t.title}** \`${t.length()}\`${who}\n${t.url}`;
   }
 
   /** Serialise playback changes so a skip during a seek can't start two tracks. */
@@ -114,8 +130,10 @@ export class Player {
   }
 
   async _start(track, at = 0) {
+    if (track.video && this.canVideo()) return this._startVideo(track);
     const gen = ++this.gen;
     const cfg = this.cog.cfg;
+    this.stopVideo();
     const url = await sources.streamUrl(track, String(cfg.cookies_file ?? "") || "");
     const media = await sources.renderWav(url, { start: at, volume: this.volume / 100, filter: this.filter, ffmpeg: String(cfg.ffmpeg ?? "ffmpeg") });
     const old = this.media;
@@ -137,6 +155,31 @@ export class Player {
     return track;
   }
 
+  /** Bot TV: the picture and its sound as the bot's camera. Videos play from the start, at their own volume. */
+  async _startVideo(track) {
+    const cfg = this.cog.cfg;
+    const url = await sources.videoUrl(track, String(cfg.cookies_file ?? "") || "", Number(cfg.max_video_height ?? 720) || 720);
+    const gen = ++this.gen;
+    this.conn?.stop?.();
+    this.media?.cleanup?.();
+    this.media = null;
+    this.stopVideo();
+    if (this.visualizer) await this.visualizer.stop?.().catch?.(() => {}); // one camera: the visualizer comes back after
+    const video = await this.conn.playVideo(url);
+    this.video = video;
+    this.offset = 0;
+    this.startedAt = Date.now();
+    this.paused = false;
+    video.ended?.().then(() => {
+      if (gen === this.gen) {
+        this.video = null;
+        this.playNext();
+      }
+    }).catch(() => {});
+    if (cfg.announce !== false) await this.announce();
+    return track;
+  }
+
   skip() {
     ++this.gen;
     return this.playNext({ skipped: true });
@@ -150,7 +193,7 @@ export class Player {
 
   setVolume(percent) {
     this.volume = percent;
-    if (this.current && !this.paused && !this.current.live) void this.restartAt(this.position);
+    if (this.current && !this.paused && !this.current.live && !this.video) void this.restartAt(this.position);
   }
 
   pause() {
@@ -173,6 +216,7 @@ export class Player {
     this.queue.clear();
     this.queue.current = null;
     this.paused = false;
+    this.stopVideo();
     this.conn?.stop?.();
     this.media?.cleanup?.();
     this.media = null;
@@ -193,7 +237,7 @@ export class Player {
   async showVisualizer() {
     this.visual = true;
     if (!this.canVisualize()) return "this Vector SDK has no visualizer; update vector-sdk-js";
-    if (this.visualizer) return null;
+    if (this.visualizer || this.video) return null; // a video has the camera; the visualizer follows it
     let v;
     try {
       v = await this.conn.startVisualizer({ preset: this.preset || undefined });

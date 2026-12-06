@@ -139,11 +139,13 @@ class Media {
     return tracks;
   }
 
-  async enqueue(ctx, query, { front = false } = {}) {
+  async enqueue(ctx, query, { front = false, video = false } = {}) {
     const p = await this.connect(ctx);
     if (!p) return;
+    if (video && !p.canVideo()) return say(ctx, fail("Video is off here (`media.video`), or this bot's Vector SDK can't send it."));
     const tracks = await this.find(ctx, query);
     if (!tracks) return;
+    if (video) for (const t of tracks) t.video = true;
     const added = p.queue.add(tracks, { front });
     if (added === 0) return say(ctx, fail(`The queue is full (${p.queue.maxSize} tracks).`));
     if (p.current === null) {
@@ -211,6 +213,7 @@ class Media {
     }
     if (!(await this.memberIsDj(member, p))) return;
     if (action === "pause") {
+      if (p.video) return; // videos can't pause
       if (p.paused) {
         await p.resume();
         await p._say(`▶️ ${who} resumed.`);
@@ -302,6 +305,16 @@ export default {
       },
     },
     {
+      name: "watch",
+      aliases: ["tv", "pv", "playvideo"],
+      help: "Bot TV: play a video, picture and sound, as the bot's camera. Search words or a link.",
+      args: ["query:rest?="],
+      async run(ctx, query) {
+        if (!query) return say(ctx, "What should I show? `watch <video name or link>`. Turn on video in the call to see it.");
+        return ctx.bot.media.enqueue(ctx, query, { video: true });
+      },
+    },
+    {
       name: "playnext",
       aliases: ["pn", "playtop"],
       help: "Put a song at the front of the queue.",
@@ -370,6 +383,7 @@ export default {
       async run(ctx) {
         const m = ctx.bot.media;
         const p = await m.needPlayer(ctx, { dj: true });
+        if (p?.video) return say(ctx, fail("Videos can't pause. `skip` or `stop` instead."));
         if (p && p.current && !p.paused) {
           p.pause();
           await say(ctx, "⏸️ Paused. `resume` to carry on.");
@@ -477,6 +491,7 @@ export default {
         const p = await m.needPlayer(ctx, { dj: true });
         if (!p || !p.current) return;
         if (p.current.live) return say(ctx, fail("You can't seek in a live stream."));
+        if (p.video) return say(ctx, fail("Videos play from the start; `replay` starts this one again."));
         let target;
         try {
           const rel = to[0] === "+" || to[0] === "-";
@@ -622,7 +637,7 @@ export default {
         const top = Number(m.cfg.max_volume ?? 150);
         if (!(percent >= 0 && percent <= top)) return say(ctx, fail(`Pick 0 to ${top}.`));
         p.setVolume(percent);
-        await say(ctx, `🔊 ${percent}%`);
+        await say(ctx, `🔊 ${percent}%` + (p.video ? " (from the next song; videos play at their own volume)" : ""));
       },
     },
     {
@@ -638,6 +653,7 @@ export default {
         name = name.toLowerCase();
         if (!FILTERS[name] && !["off", "none", "clear"].includes(name)) return say(ctx, fail("Unknown filter. Try: " + Object.keys(FILTERS).join(", ")));
         p.filter = ["off", "none", "clear"].includes(name) ? "" : name;
+        if (p.video) return say(ctx, `🎛️ Filter: **${p.filter || "off"}** (from the next song; videos play as they are)`);
         if (p.current && !p.current.live) await p.restartAt(p.position);
         await say(ctx, `🎛️ Filter: **${p.filter || "off"}**`);
       },
@@ -676,6 +692,7 @@ export default {
         if (["on", "start", "show"].includes(word)) {
           const err = await p.showVisualizer();
           if (err) return say(ctx, fail(`I couldn't start the visualizer: ${err}`));
+          if (p.video) return say(ctx, "🌈 The visualizer comes on after this video.");
           return say(ctx, `🌈 Visualizer on: **${p.preset}**. Turn on video in the call to watch.`);
         }
         if (["off", "stop", "hide"].includes(word)) {
