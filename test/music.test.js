@@ -30,6 +30,8 @@ function addVoice(t, ids) {
   const conn = {
     channel: null,
     played,
+    bitrates: [],
+    setBitrate: async (k) => (conn.bitrates.push(k), k),
     play: async (p) => played.push(p),
     finished: () => new Promise(() => {}),
     stop() {},
@@ -113,6 +115,7 @@ test("music: play, announce with buttons, queue, volume, seek and filters", asyn
     const p = playerOf(t);
     assert.equal(p.current.title, "First");
     assert.equal(p.conn.played.length, 1);
+    assert.deepEqual(p.conn.bitrates, [128], "music plays at the configured bitrate (default 128)");
     assert.ok(p.npMessage, "the now-playing message is remembered for the buttons");
     assert.deepEqual(t.reacts, ["⏯", "⏭", "⏹", "🔁", "🔀", "📜"]);
 
