@@ -12,7 +12,7 @@ export const PLACES = [
 ];
 export const PLACE_NAMES = PLACES.map(([name]) => name);
 export const MOODS = ["normal", "smile", "smile_2", "delighted", "laugh", "smug", "shocked", "sad", "annoyed", "angry", "sleepy"];
-export const DEFAULT_ASSETS = "https://raw.githubusercontent.com/lucky-edgelord/aio-marketplace/main/modules/media/visualnovel/assets/";
+export const DEFAULT_ASSETS = "https://raw.githubusercontent.com/lucky-edgelord/vectiq-marketplace/main/modules/media/visualnovel/assets/";
 export const DEFAULT_PERSONA = "Gwen is a sweet, playful girl with silver hair and red glasses. She has a soft spot for the person " +
   "she's talking with and calls them Senpai. She gets flustered easily, but she's clever and teases " +
   "back, loves autumn, books and quiet walks in the park.";

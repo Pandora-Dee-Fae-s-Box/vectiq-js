@@ -9,7 +9,7 @@ import { CATALOG, CATEGORIES, EMOJI, Matcher, addPhrase, chooseFile, removePhras
 
 const ID = "reactions";
 const IMAGE_EXT = [".gif", ".png", ".jpg", ".jpeg", ".webp"];
-const DEFAULT_BASE = "https://raw.githubusercontent.com/lucky-edgelord/aio-marketplace/main/modules/media/reactions/pictures/";
+const DEFAULT_BASE = "https://raw.githubusercontent.com/lucky-edgelord/vectiq-marketplace/main/modules/media/reactions/pictures/";
 const DEFAULT_RULES = "happy: yay, hooray, good news\nsad: rip, f in chat\nyes: sounds good, will do\nno: absolutely not, nope\ndance: let's party";
 const HELP = "Drops an anime reaction picture when someone says your trigger words, or mentions a mood. You set the words, the chance and the mode.";
 

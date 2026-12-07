@@ -1819,7 +1819,7 @@ export function createDashboard(bot) {
 
   // -- marketplace library --------------------------------------------------------------------------
   const library = () => bot.library;
-  const market = () => new Marketplace(cfg.get("marketplace.repo", "lucky-edgelord/aio-marketplace"), cfg.get("marketplace.branch", "main"), { get: bot.marketGet });
+  const market = () => new Marketplace(cfg.get("marketplace.repo", "lucky-edgelord/vectiq-marketplace"), cfg.get("marketplace.branch", "main"), { get: bot.marketGet });
   const checkModule = (text) => {
     let module;
     try {

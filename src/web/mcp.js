@@ -495,7 +495,7 @@ function toolsFor(bot, m) {
     return out;
   };
   const library = () => bot.library;
-  const market = () => new Marketplace(bot.config.get("marketplace.repo", "lucky-edgelord/aio-marketplace"), bot.config.get("marketplace.branch", "main"), { get: bot.marketGet });
+  const market = () => new Marketplace(bot.config.get("marketplace.repo", "lucky-edgelord/vectiq-marketplace"), bot.config.get("marketplace.branch", "main"), { get: bot.marketGet });
 
   return [
     // -- reading ---------------------------------------------------------------------------------------------

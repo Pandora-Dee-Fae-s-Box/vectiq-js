@@ -2,7 +2,7 @@
 
 **Vectiq**, the all-in-one community bot for [Vector](https://vectorapp.io), written in JavaScript (ES modules) on
 [vector-sdk-js](https://github.com/lucky-edgelord/vector-sdk-js). It's a one-to-one port of the
-[Python bot](https://github.com/lucky-edgelord/aio-vector-bot) and [vectiq-rs](https://github.com/lucky-edgelord/vectiq-rs):
+[Python bot](https://github.com/lucky-edgelord/vectiq-py) and [vectiq-rs](https://github.com/lucky-edgelord/vectiq-rs):
 same commands, same replies, same `config.yaml`, same database. It also serves as a worked example of a full Vector
 bot in JavaScript.
 
