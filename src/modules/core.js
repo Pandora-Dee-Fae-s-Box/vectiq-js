@@ -14,7 +14,7 @@ function summary(r) {
 
 const NO_PACKAGES = "❌ Installing packages from chat isn't in vectiq-js. Put a plugin in `modules/<name>/index.js` and run `module scan`.";
 
-const market = (bot) => new Marketplace(bot.config.get("marketplace.repo", "lucky-edgelord/aio-marketplace"), bot.config.get("marketplace.branch", "main"), { get: bot.marketGet });
+const market = (bot) => new Marketplace(bot.config.get("marketplace.repo", "lucky-edgelord/vectiq-marketplace"), bot.config.get("marketplace.branch", "main"), { get: bot.marketGet });
 
 /** module market [word] */
 async function browse(ctx, search) {

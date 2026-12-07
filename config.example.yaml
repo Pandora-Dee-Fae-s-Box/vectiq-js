@@ -57,7 +57,7 @@ plugins:              # modules that don't ship with Vectiq (see the "Writing mo
   allow_install: false        # let owners run `!module install <package>` from chat (runs pip on this computer)
 
 marketplace:          # JSON modules: Marketplace on the dashboard, `!module get`, `vectiq --import-module`
-  repo: lucky-edgelord/aio-marketplace  # a GitHub repository with modules/catalog.json (owner/name)
+  repo: lucky-edgelord/vectiq-marketplace  # a GitHub repository with modules/catalog.json (owner/name)
   branch: main
   allow_code: false           # modules can carry Python that runs here; off = only modules without code install
 
@@ -101,7 +101,7 @@ updates:                      # the update check and one-click updater (owners o
   notify: true                # DM the owners once when a newer one is ready
   auto_install: false         # install new versions by itself (restore point first), then restart
   restart: true               # restart by itself after `!update now` or the dashboard's Update button
-  repo: lucky-edgelord/aio-vector-bot   # where new versions come from
+  repo: lucky-edgelord/vectiq-py   # where new versions come from
 
 securitycam:                  # needs modules.securitycam: true
   channel: ""                 # channel (name or id) that receives the echoes; or set it in chat with !securitycam set. Keep it staff-only.

@@ -15,7 +15,7 @@ import { avatarVideo, Bank, which } from "./video.js";
 const log = (...a) => console.log("[kitsune]", ...a);
 
 export const ID = "kitsune";
-export const DEFAULT_SPRITES = "https://raw.githubusercontent.com/lucky-edgelord/aio-marketplace/main/modules/media/kitsune/sprites/";
+export const DEFAULT_SPRITES = "https://raw.githubusercontent.com/lucky-edgelord/vectiq-marketplace/main/modules/media/kitsune/sprites/";
 const THUMBS = [["👍", 1], ["👎", -1]];
 const PROFILE_NAME = "Kitsune";
 const PROFILE_ABOUT = "🦊 The Fox Mafia's anime fox-girl. Talk to me with !kit (text) or !kitsune (a short video).";

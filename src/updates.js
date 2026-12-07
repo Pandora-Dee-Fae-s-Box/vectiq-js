@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const VERSION = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version;
 /** The shared config.example.yaml points at the Python bot; this port updates from its own repo. */
-export const repoFor = (repo) => (!repo || repo === "lucky-edgelord/aio-vector-bot" ? "lucky-edgelord/vectiq-js" : repo);
+export const repoFor = (repo) => (!repo || repo === "lucky-edgelord/vectiq-py" ? "lucky-edgelord/vectiq-js" : repo);
 
 export const versionKey = (text) => (String(text).split("-")[0].match(/\d+/g) ?? []).slice(0, 4).map(Number);
 export function newer(a, b) {

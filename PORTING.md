@@ -1,6 +1,6 @@
 # Porting status
 
-vectiq-js is a one-to-one port of [Vectiq](https://github.com/lucky-edgelord/aio-vector-bot) (Python) and
+vectiq-js is a one-to-one port of [Vectiq](https://github.com/lucky-edgelord/vectiq-py) (Python) and
 [vectiq-rs](https://github.com/lucky-edgelord/vectiq-rs) (Rust). It shares their database schema
 (`src/db/migrations.js` is generated from the Python list), their `config.yaml` and their reply wording.
 

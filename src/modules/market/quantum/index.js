@@ -12,7 +12,7 @@ import * as qtext from "./qtext.js";
 import { Runner, SnippetError } from "./safepy.js";
 import { card as renderCard, blochVectors, prepareFonts } from "./render.js";
 
-const DEFAULT_ASSETS = "https://raw.githubusercontent.com/lucky-edgelord/aio-marketplace/main/modules/media/quantum/assets/";
+const DEFAULT_ASSETS = "https://raw.githubusercontent.com/lucky-edgelord/vectiq-marketplace/main/modules/media/quantum/assets/";
 const ASSET_FILES = ["IBMPlexSans-Regular.ttf", "IBMPlexSans-SemiBold.ttf", "IBMPlexMono-Regular.ttf", "IBMPlexMono-SemiBold.ttf", "quantum-web-lab.xdc"];
 const FENCE = /```(?:([^\s`]+)\n|\n?)([\s\S]*?)```/;
 const FORMATS = { qasm: "OpenQASM 3", qasm2: "OpenQASM 2", python: "MicroQiskit", q: "Q text", diagram: "ASCII diagram" };
