@@ -19,12 +19,15 @@ const DEFAULT_COLOR_TIERS = [
   { min: 50, name: "Ascended", color: "#E74C3C" },
 ];
 
+const MANAGED_KEY = "leveling.color_roles.managed_role_ids";
+
 function colorTiers(bot) {
-  return bot.config.get("leveling.color_roles.tiers", DEFAULT_COLOR_TIERS);
+  const tiers = bot.config.get("leveling.color_roles.tiers", DEFAULT_COLOR_TIERS);
+  return [...tiers].sort((a, b) => a.min - b.min);
 }
 
 function colorRoleEnabled(bot) {
-  return bot.config.get("leveling.color_roles.enabled", true);
+  return bot.config.get("leveling.color_roles.enabled", false);
 }
 
 function colorRoleName(tier) {
@@ -37,9 +40,21 @@ function colorRoleColor(tier) {
   return Number.isNaN(n) ? 0x99aab5 : n;
 }
 
+function managedRoleIds(bot, guild) {
+  return bot.stores.settings.get(guild.id, MANAGED_KEY, []);
+}
+
+function trackManagedRole(bot, guild, roleId) {
+  const ids = new Set(managedRoleIds(bot, guild));
+  if (ids.has(roleId)) return;
+  ids.add(roleId);
+  bot.stores.settings.set(guild.id, MANAGED_KEY, [...ids]);
+}
+
 function tierForLevel(level, tiers) {
+  const sorted = [...tiers].sort((a, b) => a.min - b.min);
   let match = null;
-  for (const t of tiers) if (level >= t.min) match = t;
+  for (const t of sorted) if (level >= t.min) match = t;
   return match;
 }
 
@@ -50,6 +65,7 @@ async function ensureColorRole(bot, guild, tier) {
   if (!role) {
     try {
       role = await guild.roles.create({ name, color });
+      trackManagedRole(bot, guild, role.id);
     } catch {
       return null;
     }
@@ -66,18 +82,17 @@ async function applyColorRole(bot, guild, member, level) {
   const tiers = colorTiers(bot);
   const target = tierForLevel(level, tiers);
 
-  const names = new Set(tiers.map(colorRoleName));
-  const toRemove = [];
-  for (const role of member.roles?.cache?.values?.() ?? []) {
-    if (names.has(role.name)) toRemove.push(role);
-  }
-
   let targetRole = null;
   if (target) targetRole = await ensureColorRole(bot, guild, target);
 
+  const managedIds = new Set(managedRoleIds(bot, guild));
+  const toRemove = [];
+  for (const role of member.roles?.cache?.values?.() ?? []) {
+    if (managedIds.has(role.id) && (!targetRole || role.id !== targetRole.id)) toRemove.push(role);
+  }
+
   try {
-    const stale = targetRole ? toRemove.filter((r) => r.id !== targetRole.id) : toRemove;
-    if (stale.length) await member.roles.remove(stale, `level ${level} color tier`);
+    if (toRemove.length) await member.roles.remove(toRemove, `level ${level} color tier`);
     if (targetRole && !member.roles?.cache?.has(targetRole.id)) await member.roles.add(targetRole, `level ${level} color tier`);
   } catch { /* never lose a level-up over a role problem */ }
 }
