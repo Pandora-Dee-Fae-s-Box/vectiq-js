@@ -9,6 +9,79 @@ export const bar = (done, total, width = 14) => {
   return "█".repeat(filled) + "░".repeat(width - filled);
 };
 
+/** Default level tiers and their color role settings. Colors are hex strings. */
+const DEFAULT_COLOR_TIERS = [
+  { min: 1, name: "Novice", color: "#99AAB5" },
+  { min: 5, name: "Regular", color: "#3498DB" },
+  { min: 10, name: "Veteran", color: "#2ECC71" },
+  { min: 20, name: "Elite", color: "#F1C40F" },
+  { min: 30, name: "Legend", color: "#9B59B6" },
+  { min: 50, name: "Ascended", color: "#E74C3C" },
+];
+
+function colorTiers(bot) {
+  return bot.config.get("leveling.color_roles.tiers", DEFAULT_COLOR_TIERS);
+}
+
+function colorRoleEnabled(bot) {
+  return bot.config.get("leveling.color_roles.enabled", true);
+}
+
+function colorRoleName(tier) {
+  return tier.name;
+}
+
+function colorRoleColor(tier) {
+  const raw = String(tier.color ?? "#99AAB5").replace(/^#/, "");
+  const n = parseInt(raw, 16);
+  return Number.isNaN(n) ? 0x99aab5 : n;
+}
+
+function tierForLevel(level, tiers) {
+  let match = null;
+  for (const t of tiers) if (level >= t.min) match = t;
+  return match;
+}
+
+async function ensureColorRole(bot, guild, tier) {
+  const name = colorRoleName(tier);
+  const color = colorRoleColor(tier);
+  let role = bot.findRole(guild, name);
+  if (!role) {
+    try {
+      role = await guild.roles.create({ name, color });
+    } catch {
+      return null;
+    }
+  } else if (role.color !== color) {
+    try {
+      await role.edit({ color });
+    } catch { /* keep existing color if we can't edit */ }
+  }
+  return role;
+}
+
+async function applyColorRole(bot, guild, member, level) {
+  if (!colorRoleEnabled(bot)) return;
+  const tiers = colorTiers(bot);
+  const target = tierForLevel(level, tiers);
+  if (!target) return;
+
+  const targetRole = await ensureColorRole(bot, guild, target);
+  if (!targetRole) return;
+
+  const names = new Set(tiers.map(colorRoleName));
+  const toRemove = [];
+  for (const role of member.roles?.cache?.values?.() ?? []) {
+    if (names.has(role.name) && role.id !== targetRole.id) toRemove.push(role);
+  }
+
+  try {
+    if (toRemove.length) await member.roles.remove(toRemove, `level ${level} color tier`);
+    if (!member.roles?.cache?.has(targetRole.id)) await member.roles.add(targetRole, `level ${level} color tier`);
+  } catch { /* never lose a level-up over a role problem */ }
+}
+
 async function grantRewards(bot, guild, member, level) {
   const wanted = new Map(Object.entries(bot.config.get("leveling.rewards") ?? {}).map(([k, v]) => [Number(k), String(v)]));
   for (const [lvl, rid] of bot.stores.levels.rewards(String(guild.id))) wanted.set(lvl, rid);
@@ -21,6 +94,7 @@ async function grantRewards(bot, guild, member, level) {
       if (!member.roles?.cache?.has(role.id)) await member.roles.add(role, `level ${lvl} reward`);
     } catch { /* never lose the level-up over a role problem */ }
   }
+  await applyColorRole(bot, guild, member, level);
 }
 
 export default {
@@ -74,6 +148,7 @@ export default {
       async run(ctx, member, amount) {
         const r = ctx.bot.stores.levels.addXp(String(ctx.guild.id), String(member.id), amount);
         await ctx.send(ok(`${nameOf(member)} now has ${r.xp} XP (level ${r.level}).`));
+        if (amount > 0) await applyColorRole(ctx.bot, ctx.guild, member, r.level);
       },
     },
     {
@@ -81,6 +156,7 @@ export default {
       async run(ctx, member) {
         ctx.bot.stores.levels.reset(String(ctx.guild.id), String(member.id));
         await ctx.send(ok(`Reset ${nameOf(member)}.`));
+        await applyColorRole(ctx.bot, ctx.guild, member, 0);
       },
     },
     {
@@ -103,6 +179,25 @@ export default {
           run: (ctx, level) => ctx.send(ctx.bot.stores.levels.removeReward(String(ctx.guild.id), level) ? ok("Removed.") : fail("No reward at that level.")),
         },
       ],
+    },
+    {
+      name: "colorroles",
+      help: "Show or preview the automatic level color roles.",
+      perms: ["ManageRoles"],
+      args: ["action:str?"],
+      async run(ctx, action) {
+        const tiers = colorTiers(ctx.bot);
+        const lines = tiers.map((t) => `Lv ${String(t.min).padStart(2)}+ → **${colorRoleName(t)}** (${t.color})`);
+        if (action === "preview") {
+          const preview = [];
+          for (const t of tiers) {
+            const role = await ensureColorRole(ctx.bot, ctx.guild, t);
+            preview.push(`${colorRoleName(t)}: ${role ? "created/found" : "could not create"}`);
+          }
+          return ctx.send({ embed: embed("Color roles preview", [...lines, "", "Status:", ...preview].join("\n")) });
+        }
+        await ctx.send({ embed: embed("Level color roles", lines.join("\n")) });
+      },
     },
     { name: "levelcurve", help: "How much XP each level takes.", run: (ctx) => ctx.send([1, 5, 10, 20, 30, 50].map((n) => `level ${n}: ${xpForLevel(n)} XP`).join("\n")) },
   ],
