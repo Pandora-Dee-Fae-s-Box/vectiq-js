@@ -278,14 +278,17 @@ leveling:
   no_xp_channels: []          # channels (name or id) where chatting earns no XP
   rewards: {}                 # level: role name (created if missing), e.g.  5: Regular
   color_roles:                # automatic level-based color roles
-    enabled: true             # set false to keep the old behavior
-    tiers:                    # role names and hex colors; lowest matching tier wins
+    enabled: false            # set true to create and assign color roles automatically
+    tiers:                    # role names and hex colors; highest qualifying tier wins
       - { min: 1,  name: "Novice",   color: "#99AAB5" }
       - { min: 5,  name: "Regular",  color: "#3498DB" }
       - { min: 10, name: "Veteran",  color: "#2ECC71" }
       - { min: 20, name: "Elite",    color: "#F1C40F" }
       - { min: 30, name: "Legend",   color: "#9B59B6" }
       - { min: 50, name: "Ascended", color: "#E74C3C" }
+    # The visible color is the highest role the member has that has a color. Put these color roles
+    # above any other colored roles (or set them as the member's highest role) for the level color
+    # to show.
 
 economy:
   currency_name: coins        # what the money is called in messages
