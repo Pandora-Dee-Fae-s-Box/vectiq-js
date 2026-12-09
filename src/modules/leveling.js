@@ -152,9 +152,13 @@ export default {
   setup(bot) {
     for (const guild of bot.client.guilds?.cache?.values?.() ?? []) {
       const raw = bot.stores.settings.get(guild.id, MANAGED_KEY, {});
+      // Legacy format was a flat array of IDs; it only lived on main briefly and
+      // was likely never deployed. Treat it as empty and reset it to the new
+      // map format so we do not adopt random roles by ID.
       if (Array.isArray(raw)) {
-        console.log(`[leveling] legacy flat-array managed_role_ids for guild ${guild.id} ignored; re-create color roles to adopt the new format.`);
-        break;
+        console.log(`[leveling] discarded legacy flat-array managed_role_ids for guild ${guild.id}; re-create color roles to adopt the new format.`);
+        setManagedRoleMap(bot, guild, {});
+        continue;
       }
     }
   },
