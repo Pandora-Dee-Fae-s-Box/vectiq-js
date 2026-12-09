@@ -40,15 +40,24 @@ function colorRoleColor(tier) {
   return Number.isNaN(n) ? 0x99aab5 : n;
 }
 
-function managedRoleIds(bot, guild) {
-  return bot.stores.settings.get(guild.id, MANAGED_KEY, []);
+function managedRoleMap(bot, guild) {
+  const raw = bot.stores.settings.get(guild.id, MANAGED_KEY, {});
+  // Legacy format was a flat array of IDs; it only lived on main briefly and
+  // was likely never deployed. Treat it as empty so we do not adopt random
+  // roles by ID.
+  if (Array.isArray(raw)) return {};
+  if (!raw || typeof raw !== "object") return {};
+  return { ...raw };
 }
 
-function trackManagedRole(bot, guild, roleId) {
-  const ids = new Set(managedRoleIds(bot, guild));
-  if (ids.has(roleId)) return;
-  ids.add(roleId);
-  bot.stores.settings.set(guild.id, MANAGED_KEY, [...ids]);
+function setManagedRoleMap(bot, guild, map) {
+  bot.stores.settings.set(guild.id, MANAGED_KEY, map);
+}
+
+function trackManagedRoleForTier(bot, guild, min, roleId) {
+  const map = managedRoleMap(bot, guild);
+  map[min] = roleId;
+  setManagedRoleMap(bot, guild, map);
 }
 
 function tierForLevel(level, tiers) {
@@ -61,20 +70,46 @@ function tierForLevel(level, tiers) {
 async function ensureColorRole(bot, guild, tier) {
   const name = colorRoleName(tier);
   const color = colorRoleColor(tier);
-  let role = bot.findRole(guild, name);
-  if (!role) {
+  const disambiguatedName = `${name} · Lv${tier.min}`;
+  const map = managedRoleMap(bot, guild);
+
+  // 1. Prefer the role we already manage for this exact tier.
+  const managedId = map[tier.min];
+  if (managedId) {
+    const role = bot.findRole(guild, managedId);
+    if (role) {
+      if (role.color !== color) {
+        try {
+          await role.edit({ color });
+        } catch { /* keep existing color if we can't edit */ }
+      }
+      return role;
+    }
+    // Managed role was deleted; clean up the stale entry and fall through.
+    delete map[tier.min];
+    setManagedRoleMap(bot, guild, map);
+  }
+
+  // 2. If a same-named role already exists, do not adopt or recolor it.
+  // Create a disambiguated role that we own instead.
+  if (bot.findRole(guild, name)) {
     try {
-      role = await guild.roles.create({ name, color });
-      trackManagedRole(bot, guild, role.id);
+      const role = await guild.roles.create({ name: disambiguatedName, color });
+      trackManagedRoleForTier(bot, guild, tier.min, role.id);
+      return role;
     } catch {
       return null;
     }
-  } else if (role.color !== color) {
-    try {
-      await role.edit({ color });
-    } catch { /* keep existing color if we can't edit */ }
   }
-  return role;
+
+  // 3. No conflict; create the clean role.
+  try {
+    const role = await guild.roles.create({ name, color });
+    trackManagedRoleForTier(bot, guild, tier.min, role.id);
+    return role;
+  } catch {
+    return null;
+  }
 }
 
 async function applyColorRole(bot, guild, member, level) {
@@ -85,7 +120,7 @@ async function applyColorRole(bot, guild, member, level) {
   let targetRole = null;
   if (target) targetRole = await ensureColorRole(bot, guild, target);
 
-  const managedIds = new Set(managedRoleIds(bot, guild));
+  const managedIds = new Set(Object.values(managedRoleMap(bot, guild)));
   const toRemove = [];
   for (const role of member.roles?.cache?.values?.() ?? []) {
     if (managedIds.has(role.id) && (!targetRole || role.id !== targetRole.id)) toRemove.push(role);
@@ -207,7 +242,7 @@ export default {
           const preview = [];
           for (const t of tiers) {
             const role = await ensureColorRole(ctx.bot, ctx.guild, t);
-            preview.push(`${colorRoleName(t)}: ${role ? "created/found" : "could not create"}`);
+            preview.push(`${role ? role.name : colorRoleName(t)}: ${role ? "created/found" : "could not create"}`);
           }
           return ctx.send({ embed: embed("Color roles preview", [...lines, "", "Status:", ...preview].join("\n")) });
         }
@@ -217,3 +252,5 @@ export default {
     { name: "levelcurve", help: "How much XP each level takes.", run: (ctx) => ctx.send([1, 5, 10, 20, 30, 50].map((n) => `level ${n}: ${xpForLevel(n)} XP`).join("\n")) },
   ],
 };
+
+export { applyColorRole, ensureColorRole, tierForLevel };
