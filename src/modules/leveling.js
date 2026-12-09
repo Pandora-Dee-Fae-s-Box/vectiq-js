@@ -62,23 +62,23 @@ async function ensureColorRole(bot, guild, tier) {
 }
 
 async function applyColorRole(bot, guild, member, level) {
-  if (!colorRoleEnabled(bot)) return;
+  if (!colorRoleEnabled(bot) || !member) return;
   const tiers = colorTiers(bot);
   const target = tierForLevel(level, tiers);
-  if (!target) return;
-
-  const targetRole = await ensureColorRole(bot, guild, target);
-  if (!targetRole) return;
 
   const names = new Set(tiers.map(colorRoleName));
   const toRemove = [];
   for (const role of member.roles?.cache?.values?.() ?? []) {
-    if (names.has(role.name) && role.id !== targetRole.id) toRemove.push(role);
+    if (names.has(role.name)) toRemove.push(role);
   }
 
+  let targetRole = null;
+  if (target) targetRole = await ensureColorRole(bot, guild, target);
+
   try {
-    if (toRemove.length) await member.roles.remove(toRemove, `level ${level} color tier`);
-    if (!member.roles?.cache?.has(targetRole.id)) await member.roles.add(targetRole, `level ${level} color tier`);
+    const stale = targetRole ? toRemove.filter((r) => r.id !== targetRole.id) : toRemove;
+    if (stale.length) await member.roles.remove(stale, `level ${level} color tier`);
+    if (targetRole && !member.roles?.cache?.has(targetRole.id)) await member.roles.add(targetRole, `level ${level} color tier`);
   } catch { /* never lose a level-up over a role problem */ }
 }
 
@@ -148,7 +148,7 @@ export default {
       async run(ctx, member, amount) {
         const r = ctx.bot.stores.levels.addXp(String(ctx.guild.id), String(member.id), amount);
         await ctx.send(ok(`${nameOf(member)} now has ${r.xp} XP (level ${r.level}).`));
-        if (amount > 0) await applyColorRole(ctx.bot, ctx.guild, member, r.level);
+        await applyColorRole(ctx.bot, ctx.guild, member, r.level);
       },
     },
     {
