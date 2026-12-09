@@ -15,7 +15,14 @@ export function member(guild, id, name, perms = []) {
   const m = {
     id, displayName: name, user: { id, username: name, bot: false }, guild,
     permissions: { has: (p) => perms.includes(p) || perms.includes("Administrator") },
-    roles: { cache: new Map(), add: async (r) => m.roles.cache.set(r.id, r), remove: async () => {} },
+    roles: {
+      cache: new Map(),
+      add: async (r) => m.roles.cache.set(r.id, r),
+      remove: async (r) => {
+        const ids = Array.isArray(r) ? r.map((x) => (typeof x === "string" ? x : x.id)) : [typeof r === "string" ? r : r.id];
+        for (const id of ids) m.roles.cache.delete(id);
+      },
+    },
     actions: [],
     kick: async (reason) => m.actions.push(["kick", reason]),
     ban: async (o) => m.actions.push(["ban", o?.reason]),
