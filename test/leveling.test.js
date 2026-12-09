@@ -51,3 +51,38 @@ test("colorroles preview creates roles", async () => {
   assert(out.includes("created/found"), out);
   assert(guild.roles.cache.has("role-Blue"));
 });
+
+test("shuffled tiers still resolve to the highest qualifying tier", async () => {
+  const shuffled = [
+    { min: 20, name: "Gold", color: "#F1C40F" },
+    { min: 1, name: "Blue", color: "#3498DB" },
+    { min: 10, name: "Green", color: "#2ECC71" },
+  ];
+  const tiersYaml = shuffled.map((t) => `      - { min: ${t.min}, name: "${t.name}", color: "${t.color}" }`).join("\n");
+  const { bot, guild, say } = setup(`leveling:\n  color_roles:\n    enabled: true\n    tiers:\n${tiersYaml}\n`);
+  const alice = guild.members.cache.get(ALICE);
+  bot.stores.levels.addXp(guild.id, ALICE, xpForLevel(25));
+  await say("alice", "level up");
+  await wait(50);
+  const names = [...alice.roles.cache.values()].map((r) => r.name);
+  assert(names.includes("Gold"), `expected Gold at level 25, got ${names.join(", ")}`);
+  assert(!names.includes("Blue"), `Blue should have been removed, got ${names.join(", ")}`);
+  assert(!names.includes("Green"), `Green should have been removed, got ${names.join(", ")}`);
+});
+
+test("hand-made roles with the same name survive color role changes", async () => {
+  const { bot, guild, say } = setup(`leveling:\n  color_roles:\n    enabled: true\n    tiers:\n      - { min: 1, name: "Blue", color: "#3498DB" }\n      - { min: 5, name: "Green", color: "#2ECC71" }\n`);
+  const alice = guild.members.cache.get(ALICE);
+  // Give Alice a hand-made role named "Blue" that the module did not create.
+  const handMadeBlue = { id: "handmade-Blue", name: "Blue", color: 0x111111 };
+  guild.roles.cache.set(handMadeBlue.id, handMadeBlue);
+  await alice.roles.add(handMadeBlue);
+  bot.stores.levels.addXp(guild.id, ALICE, xpForLevel(5));
+  await say("alice", "level up");
+  await wait(50);
+  const ids = [...alice.roles.cache.values()].map((r) => r.id);
+  const names = [...alice.roles.cache.values()].map((r) => r.name);
+  assert(names.includes("Green"), `expected Green, got ${names.join(", ")}`);
+  // The hand-made Blue role must survive because it is not in the managed list.
+  assert(ids.includes("handmade-Blue"), `hand-made Blue role should survive, got ids ${ids.join(", ")}`);
+});
