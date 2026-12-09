@@ -3,9 +3,10 @@
 import { randomInt } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { zipSync } from "fflate";
 
-const HERE = new URL(".", import.meta.url).pathname;
+const HERE = fileURLToPath(new URL(".", import.meta.url));
 const BANK = JSON.parse(readFileSync(join(HERE, "data", "trivia.json"), "utf8"));
 export const label = (p) => p.name || `${p.npub.slice(0, 10)}…`;
 const update = (u = {}) => ({ state: null, outcomes: [], error: null, ...u });
