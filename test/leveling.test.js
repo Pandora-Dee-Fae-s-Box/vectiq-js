@@ -1,6 +1,7 @@
 import assert from "node:assert";
 import test from "node:test";
 import { setup, ALICE } from "./fake.js";
+import { xpForLevel } from "../src/stores/index.js";
 
 async function wait(ms = 10) {
   return new Promise((r) => setTimeout(r, ms));
@@ -50,9 +51,3 @@ test("colorroles preview creates roles", async () => {
   assert(out.includes("created/found"), out);
   assert(guild.roles.cache.has("role-Blue"));
 });
-
-function xpForLevel(level) {
-  let t = 0;
-  for (let n = 0; n < level; n++) t += 5 * n * n + 50 * n + 100;
-  return t;
-}
