@@ -1,8 +1,14 @@
 name: ci
 on:
-  push: { branches: [main] }
+  push:
   pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions: { contents: read }
+
 jobs:
   lint-and-start:
     runs-on: ubuntu-latest
