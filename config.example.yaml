@@ -215,7 +215,7 @@ imageguard:
     count_sexy: false         # also count "sexy" (suggestive) as unsafe
   sightengine:                # detector: sightengine; keys go in .env
     user_env: SIGHTENGINE_USER
-    secret_env: SIGHTENGINE_SECRET
+    secret_secret_env: SIGHTENGINE_SECRET
     models: nudity-2.1
     strict: false             # also count "very suggestive"
   http:                       # detector: http; your API gets the picture as multipart "media"
@@ -235,7 +235,7 @@ media:
   vote_skip_ratio: 0.5        # share of listeners needed to vote-skip
   leave_when_alone_seconds: 60
   leave_when_idle_seconds: 300
-  stay_247: false             # stay in the channel by default (24/7 mode); `247` toggles it
+  stay_247: false             # stay in the channel by default (24/7 mode); `247` toggles it on
   announce: true              # post "Now playing" in the chat when a song starts
   cards: true                 # "Now playing" and the queue as picture cards with cover art (false = text)
   controls: true              # reaction buttons under "Now playing": ⏯ ⏭ ⏹ 🔁 🔀 📜 (and 🌈 🎨 for the visualizer)
@@ -243,7 +243,7 @@ media:
   allow_playlists: true
   max_playlist: 100           # most songs taken from one playlist
   ffmpeg: ffmpeg              # the ffmpeg program
-  bitrate: 128                # Opus kbit/s for music, in stereo (64 suits speech; 128-192 for music; up to 320)
+  bitrate: 128                # Opus kbit/s for music, in stereo (64 suits speech; 128-192 for music; up to 300)
   visualizer: false           # show a MilkDrop-style visualizer as video while music plays; `visualizer on` turns it on
   visualizer_preset: Neon Bloom  # the look it starts with; `visualizer list` shows them all
   video: true                 # Bot TV: a link to a video plays its picture too (`watch` always does); false = sound only
@@ -254,7 +254,7 @@ media:
 notifications:
   channel: announcements      # default channel for alerts
   check_minutes: 5            # how often to look for new posts
-  max_per_check: 3            # most posts per feed each time (stops a flood after downtime)
+  max_per_check: 3            # most post per feed each time (stops a flood after downtime)
   messages: {}                # override the text per type: youtube / twitch / rss; {title} {url} {author}
   twitch:                     # Twitch needs an app from dev.twitch.tv; put its id and secret in .env
     client_id_env: TWITCH_CLIENT_ID
@@ -265,7 +265,7 @@ notifications:
   #     source: "@LinusTechTips"   # channel link, @handle or id; Twitch name; or a feed link
   #     channel: videos       # channel name or id (blank = the default above)
   #     community: ""         # blank = every community the bot serves
-  #     role: ""              # role to mention
+  #     role: ""              # to mention
   #     message: ""           # custom text for this feed
 
 leveling:
@@ -277,6 +277,15 @@ leveling:
   announce_channel: ""        # blank = the channel the user was typing in
   no_xp_channels: []          # channels (name or id) where chatting earns no XP
   rewards: {}                 # level: role name (created if missing), e.g.  5: Regular
+  color_roles:                # automatic level-based color roles
+    enabled: true             # set false to keep the old behavior
+    tiers:                    # role names and hex colors; lowest matching tier wins
+      - { min: 1,  name: "Novice",   color: "#99AAB5" }
+      - { min: 5,  name: "Regular",  color: "#3498DB" }
+      - { min: 10, name: "Veteran",  color: "#2ECC71" }
+      - { min: 20, name: "Elite",    color: "#F1C40F" }
+      - { min: 30, name: "Legend",   color: "#9B59B6" }
+      - { min: 50, name: "Ascended", color: "#E74C3C" }
 
 economy:
   currency_name: coins        # what the money is called in messages
@@ -320,7 +329,7 @@ verification:
     verify_url: https://challenges.cloudflare.com/turnstile/v0/siteverify
     script_url: https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit
   # One verification per device: scrambled markers of the IP, a cookie and the browser are kept
-  # (never linked to the member) and a second account from the same device is stopped.
+  # (linked to the member) and a second account from the same device is stopped.
   device_check: true
   device_check_days: 30       # how long a device stays marked
   on_duplicate: refuse        # refuse (just say no) | kick | softban. Shared Wi-Fi can look like one device.
