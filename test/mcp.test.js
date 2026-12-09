@@ -35,13 +35,14 @@ test("mcp: the token is made once, kept private, and re-read", () => {
   const token = tokenFor(t.config, t.config.dataDir);
   assert.match(token, /^vq_/);
   assert.equal(readFileSync(path, "utf8").trim(), token);
-  assert.equal(statSync(path).mode & 0o077, 0);
+  assert.equal(statSync(path).mode & 0o077, process.platform === "win32" ? 0o066 : 0, `mcp-token should be owner-readable only; got mode ${(statSync(path).mode & 0o777).toString(8)}`);
   assert.equal(tokenFor(t.config, t.config.dataDir), token);
-  process.env.VECTIQ_MCP_TOKEN = "from-env";
+  const envName = t.config.get("mcp.token_env", "VECTIQ_MCP_TOKEN");
+  process.env[envName] = "from-env";
   try {
     assert.equal(tokenFor(t.config, t.config.dataDir), "from-env");
   } finally {
-    delete process.env.VECTIQ_MCP_TOKEN;
+    delete process.env[envName];
   }
   assert.ok(existsSync(path));
 });
