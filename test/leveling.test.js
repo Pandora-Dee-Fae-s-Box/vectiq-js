@@ -2,13 +2,14 @@ import assert from "node:assert";
 import test from "node:test";
 import { setup, ALICE } from "./fake.js";
 import { xpForLevel } from "../src/stores/index.js";
+import { tierForLevel } from "../src/modules/leveling.js";
 
 async function wait(ms = 10) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
 test("leveling awards XP and grants the first color role", async () => {
-  const { say, guild } = setup();
+  const { say, guild } = setup(`leveling:\n  color_roles:\n    enabled: true\n`);
   for (let i = 0; i < 20; i++) {
     await say("alice", `hello ${i}`);
     await wait(70);
@@ -85,4 +86,37 @@ test("hand-made roles with the same name survive color role changes", async () =
   assert(names.includes("Green"), `expected Green, got ${names.join(", ")}`);
   // The hand-made Blue role must survive because it is not in the managed list.
   assert(ids.includes("handmade-Blue"), `hand-made Blue role should survive, got ids ${ids.join(", ")}`);
+});
+
+test("repeated level-ups past a name clash create only one disambiguated role", async () => {
+  const { bot, guild, say } = setup(`leveling:\n  color_roles:\n    enabled: true\n    tiers:\n      - { min: 1, name: "Blue", color: "#3498DB" }\n      - { min: 5, name: "Green", color: "#2ECC71" }\n`);
+  const alice = guild.members.cache.get(ALICE);
+  const handMadeBlue = { id: "handmade-Blue", name: "Blue", color: 0x111111 };
+  guild.roles.cache.set(handMadeBlue.id, handMadeBlue);
+  await alice.roles.add(handMadeBlue);
+
+  // Level up to 5 twice. The first call should create a disambiguated Blue role.
+  bot.stores.levels.addXp(guild.id, ALICE, xpForLevel(5));
+  await say("alice", "level up");
+  await wait(50);
+  bot.stores.levels.addXp(guild.id, ALICE, 0); // re-apply at same level
+  await say("alice", "level up again");
+  await wait(50);
+
+  const disambiguated = [...guild.roles.cache.values()].filter((r) => r.name === "Blue · Lv1");
+  assert.strictEqual(disambiguated.length, 1, `expected exactly one disambiguated Blue role, got ${disambiguated.length}`);
+});
+
+test("tierForLevel picks the highest qualifying tier", () => {
+  const tiers = [
+    { min: 1, name: "A" },
+    { min: 5, name: "B" },
+    { min: 10, name: "C" },
+  ];
+  assert.strictEqual(tierForLevel(0, tiers), null);
+  assert.strictEqual(tierForLevel(1, tiers).name, "A");
+  assert.strictEqual(tierForLevel(4, tiers).name, "A");
+  assert.strictEqual(tierForLevel(5, tiers).name, "B");
+  assert.strictEqual(tierForLevel(10, tiers).name, "C");
+  assert.strictEqual(tierForLevel(99, tiers).name, "C");
 });
