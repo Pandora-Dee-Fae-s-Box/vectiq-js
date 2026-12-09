@@ -4,30 +4,69 @@ on:
   pull_request:
 permissions: { contents: read }
 jobs:
-  test:
+  lint-and-start:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: npm ci
-      - name: test
+      - run: node src/index.js --check --config config.example.yaml
+
+  test:
+    runs-on: ubuntu-latest
+    needs: lint-and-start
+    strategy:
+      fail-fast: false
+      matrix:
+        script:
+          - test:leveling
+          - test:batch-a
+          - test:batch-b
+          - test:batch-c
+          - test:batch-d
+          - test:batch-e
+          - test:bot
+          - test:events
+          - test:onboarding
+          - test:notifications
+          - test:market
+          - test:market-ai_automod
+          - test:market-fable
+          - test:market-kitsune
+          - test:market-piston
+          - test:market-quantum
+          - test:market-reactions
+          - test:market-vectoria
+          - test:market-visualnovel
+          - test:dashboard
+          - test:dashboard-schema
+          - test:dashboard-ui
+          - test:media
+          - test:sentire
+          - test:mcp
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - name: run ${{ matrix.script }}
         shell: bash
         run: |
           set -o pipefail
-          npm test 2>&1 | tee /tmp/test.log
+          npm run ${{ matrix.script }} 2>&1 | tee /tmp/test.log
       - name: report test failures
         if: failure()
         shell: bash
         run: |
           if [ -f /tmp/test.log ]; then
-            block=$(grep -A 30 '^not ok' /tmp/test.log | head -120 | tr '\n' ' ')
-            echo "::error title=test failure::${block:0:6000}"
+            block=$(grep -E '^(not ok|✖|FAIL|Total:|Failed:)' /tmp/test.log | head -120 | tr '\n' ' ')
+            echo "::error title=${{ matrix.script }} failure::${block:0:6000}"
             {
-              echo "### Failing tests"
+              echo "### ${{ matrix.script }}"
               echo '```'
-              grep -A 30 '^not ok' /tmp/test.log | head -200
+              grep -E '^(not ok|✖|FAIL|Total:|Failed:)' /tmp/test.log | head -200
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
-      - run: node src/index.js --check --config config.example.yaml
