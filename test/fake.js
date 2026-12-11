@@ -80,7 +80,7 @@ export function setup(configYaml = "") {
   guild.systemChannel = channel;
   guild.fetch = async () => guild;
   guild.invite = async () => ({});
-  const people = { owner: member(guild, OWNER, "owner"), mod: member(guild, MOD, "mod", ["ModerateMembers", "KickMembers", "BanMembers"]), alice: member(guild, ALICE, "alice"), bot: member(guild, "npub1bot", "vectiq", ["Administrator"]) };
+  const people = { owner: member(guild, OWNER, "owner"), mod: member(guild, MOD, "mod", ["ManageRoles", "ModerateMembers", "KickMembers", "BanMembers"]), alice: member(guild, ALICE, "alice"), bot: member(guild, "npub1bot", "vectiq", ["Administrator"]) };
   guild.me = people.bot;
   /** Post a message as someone and return what the bot answered (text of each reply). */
   async function say(who, content) {
